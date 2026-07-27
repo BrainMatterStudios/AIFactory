@@ -109,9 +109,10 @@ the configured dev/integration branch via PR once CI is green.
 The reason to draw the line here rather than at every diff: reviewing everything
 does not scale, and at volume it quietly becomes rubber-stamping — which is worse
 than no review, because it looks like review. Reviewing every *release* scales
-indefinitely. In the factory this doctrine came from, humans looked at
-releases and looked at them properly; most other merges landed on a branch where being
-wrong costs nothing and a red check never merges.
+indefinitely. In the factory this doctrine came from, a person
+merged every release, with the full diff in view, and little of the integration
+traffic. Most merges landed with no human involved at all,
+on a branch where being wrong costs nothing and a red check never merges.
 
 **If you find yourself needing to review every diff, the gates are too weak. Fix
 the gates — do not add reviewers.** A reviewer is a person you are asking to
