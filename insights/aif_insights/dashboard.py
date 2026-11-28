@@ -42,6 +42,12 @@ DEPLOY_KPIS = [
     ("change_fail_rate", "Change failure rate", "share of recorded deployments that failed or were reverted"),
     ("recovery_h", "Recovery time", "median hours, failed deployment to the next good one"),
 ]
+REVIEW_KPIS = [
+    ("reviewed", "Sessions reviewed", "count"),
+    ("completed_rate", "Completed", "share the model judged completed, over the 4 weeks to each point"),
+    ("not_done_rate", "Abandoned or failed", "share judged abandoned or failed, over the 4 weeks to each point"),
+    ("smooth_rate", "Went smoothly", "share with no struggle that cost real time, over the 4 weeks to each point"),
+]
 #: Reference categorical palette, fixed order (light, dark).
 SERIES = [("#2a78d6", "#3987e5"), ("#eb6834", "#d95926"), ("#1baf7a", "#199e70"),
           ("#eda100", "#c98500"), ("#e87ba4", "#d55181"), ("#008300", "#0ca30c"),
@@ -132,6 +138,22 @@ def _chart(key: str, title: str, note: str, weeks: list[str],
             f'{head}</tr></thead><tbody>{table}</tbody></table></details></section>')
 
 
+def _tops(tops: dict[str, list]) -> str:
+    def block(title: str, note: str, items: list[tuple[str, int]]) -> str:
+        if not items:
+            return ""
+        rows = "".join(f"<tr><td>{html.escape(str(k))}</td><td>{v}</td></tr>" for k, v in items)
+        return (f'<section class="card"><h3>{html.escape(title)}</h3><p class="note">{html.escape(note)}</p>'
+                f'<table class="list"><tbody>{rows}</tbody></table></section>')
+    hints = "".join(f"<li>{html.escape(h)}</li>" for h in tops["fix_hints"])
+    return (block("Most common struggles", "struggles that cost real time", tops["struggles"])
+            + block("Root causes", "what the factory could change", tops["root_causes"])
+            + block("Struggle ← root cause", "the most common pairs", tops["pairs"])
+            + (f'<section class="card"><h3>Latest fix hints</h3><p class="note">the model\'s cheapest '
+               f'prevention, newest first; see <a href="reviews.html">the session reviews</a> for the rest</p>'
+               f'<ul class="hints">{hints}</ul></section>' if hints else ""))
+
+
 def _legend(colors: dict[str, int]) -> str:
     return '<ul class="legend">' + "".join(
         f'<li><span class="swatch s{slot}"></span>{html.escape(name)}</li>'
@@ -154,7 +176,14 @@ def render(out: Path = DEFAULT_OUT, weeks: int = 12) -> str:
     except FileNotFoundError:
         dcolumns, drows = [], []
     d_weeks, d_series = _series(dcolumns, drows) if drows else ([], {})
-    names = sorted(set(s_series) | set(p_series) | set(b_series) | set(d_series))
+    from aif_insights import review
+    try:
+        rcolumns, rrows = review.review_kpis(out, weeks)
+    except FileNotFoundError:
+        rcolumns, rrows = [], []
+    r_weeks, r_series = _series(rcolumns, rrows) if rrows else ([], {})
+    tops = review.top_counts(review.load(out), weeks)
+    names = sorted(set(s_series) | set(p_series) | set(b_series) | set(d_series) | set(r_series))
     colors = {n: i % len(SERIES) + 1 for i, n in enumerate(names)}  # entity -> fixed slot
     slots = "\n".join(f"  --s{i}: {light};" for i, (light, _) in enumerate(SERIES, 1))
     dark = "\n".join(f"  --s{i}: {d};" for i, (_, d) in enumerate(SERIES, 1))
@@ -168,6 +197,8 @@ def render(out: Path = DEFAULT_OUT, weeks: int = 12) -> str:
         if b_weeks else '<p class="empty">No batch calls in this period.</p>'
     d_cards = "".join(_chart(k, t, n, d_weeks, d_series, colors) for k, t, n in DEPLOY_KPIS) \
         if d_weeks else '<p class="empty">No deployments yet: run <code>aif-insights deploys</code>.</p>'
+    r_cards = ("".join(_chart(k, t, n, r_weeks, r_series, colors) for k, t, n in REVIEW_KPIS) + _tops(tops)) \
+        if r_weeks else '<p class="empty">No reviews yet: run <code>aif-insights review</code>.</p>'
     built = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -217,6 +248,9 @@ table {{ border-collapse: collapse; width: 100%; margin-top: 6px; overflow-x: au
 th, td {{ text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap; }}
 th:first-child, td:first-child {{ text-align: left; }}
 .empty {{ color: var(--ink-2); }}
+.hints {{ margin: 4px 0 8px; padding-left: 18px; font-size: 13px; }}
+table.list td {{ white-space: normal; text-align: left; }} table.list td:last-child {{ text-align: right; }}
+a {{ color: var(--s1); }}
 code {{ font-size: 12.5px; }}
 </style></head>
 <body><main>
@@ -227,6 +261,11 @@ Hover a point for its value; each chart has a table.</p>
 <h2>Agent sessions</h2>
 <p class="sub">By week the session started. Headless sessions are runs started by a program. Batch calls are left out (below).</p>
 <div class="grid-cards">{s_cards}</div>
+<h2>Session reviews</h2>
+<p class="sub">Each agent session judged by a model from its digest, with reasoning you can check: open
+<a href="reviews.html">the session reviews</a>. These are the model's reading of the transcript, not the person's
+experience. The lists count every struggle in the last {int(weeks)} weeks, not only the main one.</p>
+<div class="grid-cards">{r_cards}</div>
 <h2>Pull requests</h2>
 <p class="sub">PRs linked to at least one session, by week opened. A session linked to several PRs splits its cost and attention evenly.</p>
 <div class="grid-cards">{p_cards}</div>

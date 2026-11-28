@@ -183,6 +183,10 @@ class Part:
     cost_usd: float | None = None
     #: Claude Code `pr-link` records: (owner/repo, PR number, timestamp).
     pr_links: list[tuple[str, int, str | None]] = field(default_factory=list)
+    #: Only with `parse_part(..., timeline=True)`, for session digests: what
+    #: the agent said and which tools it pointed where, in order, as
+    #: (timestamp, "say" | "tool", tool name or "", text or target).
+    timeline: list[tuple[str | None, str, str, str]] | None = None
 
 
 def _add(items: list[str], value) -> None:
@@ -203,10 +207,20 @@ def _block_text(content) -> str:
     return ""
 
 
-def parse_part(agent: str, session_id: str, part: str, lines: Iterable[str]) -> Part:
-    p = Part(agent=agent, session_id=session_id, part=part, is_subagent=part != "session")
+#: With a timeline, prompts and agent messages are kept this long.
+_TIMELINE_TEXT = 2000
+#: Tool input fields that say what a tool call pointed at, in order of preference.
+_TARGET_KEYS = ("file_path", "notebook_path", "path", "pattern", "url", "query", "description",
+                "prompt", "skill", "subagent_type")
+_PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", re.M)
+
+
+def parse_part(agent: str, session_id: str, part: str, lines: Iterable[str],
+               timeline: bool = False) -> Part:
+    p = Part(agent=agent, session_id=session_id, part=part, is_subagent=part != "session",
+             timeline=[] if timeline else None)
     state: dict = {"seen": set(), "ce_commands": [], "script_calls": set(), "compacted": 0,
-                   "ctx_compactions": 0}
+                   "ctx_compactions": 0, "text_head": _TIMELINE_TEXT if timeline else _TEXT_HEAD}
     for line in lines:
         if not line.strip():
             continue
@@ -268,10 +282,13 @@ def _claude(p: Part, r: dict, ts: str | None, state: dict) -> None:
         for block in message.get("content") or []:
             if isinstance(block, dict) and block.get("type") == "text":
                 state["asked"] = str(block.get("text") or "").rstrip().endswith("?")
+                _note(p, ts, "say", "", str(block.get("text") or ""))
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 state["asked"] = block.get("name") == "AskUserQuestion"
                 call_id = str(block.get("id") or f"anon-{len(p.calls)}")
                 p.calls[call_id] = ToolCall(call_id, ts, str(block.get("name")))
+                if block.get("name") != "Bash":  # shell commands are kept as commands
+                    _note(p, ts, "tool", str(block.get("name")), _target(_dict(block.get("input"))))
                 command = _dict(block.get("input")).get("command")
                 if block.get("name") == "Bash" and isinstance(command, str):
                     p.commands.append(Command(ts, command, source=call_id))
@@ -294,7 +311,7 @@ def _claude(p: Part, r: dict, ts: str | None, state: dict) -> None:
         for block in results:
             _claude_result(p, block, state)
         if not results and not p.is_subagent:
-            _claude_human(p, ts, _block_text(content), state.get("asked", False))
+            _claude_human(p, ts, _block_text(content), state.get("asked", False), state)
 
 
 def _claude_result(p: Part, block: dict, state: dict) -> None:
@@ -313,7 +330,7 @@ def _claude_result(p: Part, block: dict, state: dict) -> None:
         command.output = _keep(command, text)
 
 
-def _claude_human(p: Part, ts: str | None, text: str, asked: bool) -> None:
+def _claude_human(p: Part, ts: str | None, text: str, asked: bool, state: dict) -> None:
     stripped = text.lstrip()
     if INTERRUPT_MARKER in text:
         p.humans.append(Human(ts, "interrupt"))
@@ -323,7 +340,7 @@ def _claude_human(p: Part, ts: str | None, text: str, asked: bool) -> None:
             stripped and not stripped.startswith("<")):
         # Other "<...>" messages are injected by the harness (task
         # notifications, command output, reminders), not typed.
-        p.humans.append(Human(ts, "prompt", stripped[:_TEXT_HEAD], after_question=asked))
+        p.humans.append(Human(ts, "prompt", stripped[:state["text_head"]], after_question=asked))
 
 
 # --- Codex -----------------------------------------------------------------
@@ -361,6 +378,8 @@ def _codex_item(p: Part, item: dict, ts: str | None, state: dict) -> None:
         name = str(item.get("name") or kind)
         p.calls[call_id] = ToolCall(call_id, ts, name)
         state["asked"] = False
+        if p.timeline is not None and not _codex_commands(name, item):
+            _note(p, ts, "tool", name, _codex_target(item))
         if name == "exec":
             state["script_calls"].add(call_id)
         for i, text in enumerate(_codex_commands(name, item)):
@@ -401,12 +420,40 @@ def _codex_item(p: Part, item: dict, ts: str | None, state: dict) -> None:
     elif kind == "message" and item.get("role") == "user" and not p.is_subagent:
         text = _codex_text(item).lstrip()
         if text and not text.startswith((*_CODEX_INJECTED, *_CODEX_INJECTED_MORE)):
-            p.humans.append(Human(ts, "prompt", text[:_TEXT_HEAD],
+            p.humans.append(Human(ts, "prompt", text[:state["text_head"]],
                                   after_question=state.get("asked", False)))
     elif kind == "message" and item.get("role") == "assistant":
         state["asked"] = _block_text(item.get("content")).rstrip().endswith("?")
+        _note(p, ts, "say", "", _block_text(item.get("content")))
         if ts:
             p.agent_turns.append(ts)
+
+
+def _note(p: Part, ts: str | None, kind: str, tool: str, text: str) -> None:
+    if p.timeline is not None and (text.strip() or kind == "tool"):
+        p.timeline.append((ts, kind, tool, text.strip()[:_TIMELINE_TEXT]))
+
+
+def _target(args: dict) -> str:
+    """What a tool call pointed at: a file, pattern, URL or short description."""
+    for key in _TARGET_KEYS:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip().split("\n")[0][:160]
+    return ""
+
+
+def _codex_target(item: dict) -> str:
+    raw = item.get("input") if isinstance(item.get("input"), str) else item.get("arguments")
+    if not isinstance(raw, str):
+        return ""
+    files = _PATCH_FILE.findall(raw)
+    if files:
+        return ", ".join(f.strip() for f in files)[:160]
+    try:
+        return _target(_dict(json.loads(raw)))
+    except json.JSONDecodeError:
+        return raw.strip().split("\n")[0][:160]
 
 
 def _js_string(double: str, single: str, template: str) -> str:

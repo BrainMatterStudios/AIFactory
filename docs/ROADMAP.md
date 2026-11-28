@@ -238,6 +238,12 @@ calls and cost and left out of the session KPIs.
 
 - `digest()` builds a compact session timeline. The LLM never sees raw
   transcripts.
+- **Status:** built. `aif-insights calibrate sample` builds session digests
+  and a local labelling page for 30 sessions; `calibrate run` sends them to
+  the three models in one batch and `calibrate report` compares. Reference
+  labels made from fuller evidence count only after a blind human check on 10
+  of the 30. The first set is one developer's sessions only, until both agree
+  on reading each other's.
 - The rubric v0 is in REVIEW §4.2. It returns structured JSON through
   `output_config.format`, sent through the Message Batches API.
 - **Calibration before trust:** hand-label 30 sessions and compare Haiku 5.5,
@@ -245,6 +251,26 @@ calls and cost and left out of the session KPIs.
   outcome and ≥75% on primary struggle category. Default to Sonnet 5.5 until
   then. At this volume the difference is about $2 versus $40 versus $80 a
   month, so accuracy decides.
+- **Calibration result (2026-11-28): the human bar is dropped.** A person
+  answered two questions (outcome, main struggle) from memory on 20
+  interactive sessions in two rounds; round 2 was fresh sessions, not used to
+  tune the rubric. No model came near the bar. The best was Sonnet, at 70% on
+  outcome and 50% on main struggle in round 2, and only 80% even on
+  "completed or not". The person judged how a session felt: whether it cost
+  them time, and whether they were satisfied afterwards. The transcript shows
+  neither. Sonnet and Opus agreed with each other on 90% of outcomes and 70% of
+  primary struggles (rubric v1, 40 sessions). The owner decided to rely on the
+  model's reading of the transcript, with its reasoning shown so any judgement
+  can be checked. The guard is now consistency: `calibrate consistency`
+  compares Sonnet with Opus on the 40 calibration sessions after every rubric
+  change and flags a drop below that baseline.
+- **Status (step 3):** `aif-insights review` judges every agent session with
+  Sonnet 5.5 through Claude Code. The rubric is v2: reasoning, plus the
+  timeline lines behind the outcome and each struggle. A session is judged
+  again only when it continued or the rubric changed. The dashboard has a
+  Session reviews section, and `reviews.html` shows each session's reasoning
+  linked to its digest. It covers both developers' sessions, at the owner's
+  request (2026-11-28); the calibration set stayed one developer's.
 - Weekly synthesis runs on Opus 5.5 (or Fable 5.2) over DuckDB aggregates. It
   produces:
   - a report;
@@ -252,7 +278,8 @@ calls and cost and left out of the session KPIs.
   - findings in the `{name, verdict, evidence}` collector shape, filed through
     the existing harvester, so a recurring struggle updates one issue instead
     of creating a new one.
-- Weekly spot check: a human reads 5 random sessions against their tags.
+- Weekly spot check: a human reads 5 random sessions' reasoning against their
+  digests. The aim is to catch misreadings, not to score agreement.
 
 ## L3: closed loop (from week 6)
 

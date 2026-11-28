@@ -10,6 +10,8 @@
     aif-insights dashboard [--out DIR] [--weeks N] [--html PATH]
     aif-insights deploys [--config PATH] [--out DIR] [--no-fetch]
     aif-insights dokploy-key NAME [--stdin]  (macOS: store a panel's API key)
+    aif-insights calibrate sample|digest|check|labels|run|report|consistency|key ...   (rubric calibration, A3)
+    aif-insights review [--limit N]   judge each agent session with the rubric (A3)
 """
 from __future__ import annotations
 
@@ -114,21 +116,91 @@ def cmd_deploys(args) -> int:
 
 
 def cmd_dokploy_key(args) -> int:
+    from aif_insights.deploys import KEYCHAIN_SERVICE
+
+    return _store_key(args.stdin, args.name, KEYCHAIN_SERVICE, f"API key for Dokploy panel {args.name}")
+
+
+def cmd_calibrate(args) -> int:
+    from aif_insights import calibrate
+
+    if args.step == "sample":
+        report = calibrate.sample(args.user, args.n, args.seed, out=Path(args.out),
+                                  cache=Path(args.cache), target=Path(args.dir),
+                                  progress=lambda m: print(m, flush=True))
+        low, mid, high = report["digest_chars"] or (0, 0, 0)
+        print(f"{report['sessions']} sessions: "
+              + ", ".join(f"{k} {v}" for k, v in sorted(report["by_group"].items())))
+        print(f"digests {low:,} to {high:,} characters (median {mid:,}) in {report['dir']}")
+        print(f"label them in {report['page']} (private data: keep it on this machine), "
+              "then run `aif-insights calibrate labels <exported file>`")
+        return 0
+    if args.step == "digest":
+        session = calibrate.load_session(Path(args.cache), args.agent, args.user, args.session_id)
+        print(calibrate.digest(session))
+        return 0
+    if args.step == "check":
+        report = calibrate.make_check(args.n, args.seed, Path(args.dir), round_=args.round, user=args.user,
+                                      out=Path(args.out), cache=Path(args.cache),
+                                      progress=lambda m: print(m, flush=True))
+        print(f"round {report['round']}: {report['sessions']} interactive sessions: "
+              + ", ".join(f"{k} {v}" for k, v in sorted(report["by_agent"].items())))
+        if report["without_person"]:
+            print(f"left out {report['without_person']} marked interactive with no message from you")
+        print(f"answer them in {report['page']} (private data: keep it on this machine), "
+              "then run `aif-insights calibrate labels <exported file>`")
+        return 0
+    if args.step in ("run", "report", "key", "consistency"):
+        return _calibrate_models(args)
+    report = calibrate.store_labels(Path(args.file), Path(args.dir))
+    print(f"labelled {report['labelled']} of {report['expected']} sessions; stored in {report['stored']}")
+    for problem in report["problems"]:
+        print(f"  {problem}")
+    return 0 if not report["problems"] else 1
+
+
+def _calibrate_models(args) -> int:
+    from aif_insights import assess
+
+    if args.step == "key":
+        return _store_key(args.stdin, "api-key", assess.KEYCHAIN_SERVICE, "Anthropic API key")
+    if args.step == "run" and args.via == "claude-code":
+        result = assess.run_claude_code(Path(args.dir), workers=args.workers, models=args.models,
+                                        progress=lambda m: print(m, flush=True))
+    elif args.step == "run":
+        result = assess.run(Path(args.dir), wait=args.wait, models=args.models,
+                            progress=lambda m: print(m, flush=True))
+    if args.step == "run":
+        if result["status"] != "ended":
+            print(f"batch {result['batch_id']} is {result['status']}: rerun `aif-insights calibrate run` "
+                  "later, or add --wait")
+            return 0
+        print("answers: " + ", ".join(f"{m} {n}" for m, n in result["answers"].items()))
+        for line in result["failed"]:
+            print(f"  failed: {line}")
+        return 0
+    if args.step == "consistency":
+        c = assess.consistency(Path(args.dir), args.rubric or assess.PROMPT_VERSION)
+        print(assess.format_consistency(c))
+        return 0 if c["ok"] else 1
+    print(assess.format_report(assess.report(Path(args.dir), args.rubric or assess.PROMPT_VERSION)))
+    return 0
+
+
+def _store_key(from_stdin: bool, account: str, service: str, what: str) -> int:
     import getpass
 
     from aif_insights import keychain
-    from aif_insights.deploys import KEYCHAIN_SERVICE
 
-    if args.stdin:
-        # Piped in (e.g. from a file), so the key is never typed or shown.
+    if from_stdin:
         value = sys.stdin.readline().strip()
     elif not sys.stdin.isatty():
-        print("there is no terminal here to type the key into without showing it: run this in "
-              "Terminal, or pipe the key in with --stdin", file=sys.stderr)
+        print(f"there is no terminal here to type the {what} into without showing it: run this in "
+              "Terminal, or pipe it in with --stdin", file=sys.stderr)
         return 2
     else:
         try:
-            value = getpass.getpass(f"API key for Dokploy panel {args.name} (not shown): ").strip()
+            value = getpass.getpass(f"{what} (not shown): ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\ncancelled; nothing stored", file=sys.stderr)
             return 130
@@ -136,11 +208,11 @@ def cmd_dokploy_key(args) -> int:
         print("no key given; nothing stored", file=sys.stderr)
         return 1
     try:
-        keychain.write(args.name, value, service=KEYCHAIN_SERVICE)
+        keychain.write(account, value, service=service)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"stored in the login Keychain as {KEYCHAIN_SERVICE} / {args.name}")
+    print(f"stored in the login Keychain as {service} / {account}")
     return 0
 
 
@@ -176,6 +248,30 @@ def cmd_dashboard(args) -> int:
 
     path = write(Path(args.out), args.weeks, Path(args.html) if args.html else None)
     print(f"dashboard written to {path} (private data: keep it on this machine)")
+    return 0
+
+
+def cmd_review(args) -> int:
+    from aif_insights import review
+
+    if not args.page_only:
+        user = args.user
+        result = review.review(Path(args.out), Path(args.cache), model=args.model, workers=args.workers,
+                               limit=args.limit, user=user, progress=lambda m: print(m, flush=True))
+        print(f"sessions of {result['user'] or 'everyone'}"
+              + (f"; removed {result['removed']} reviews outside that" if result["removed"] else ""))
+        print(f"{result['sessions']} agent sessions: {result['assessed']} assessed now, "
+              f"{result['unchanged']} unchanged since their last review, "
+              f"{result['trivial']} with nothing to judge "
+              f"({result['model']}, rubric {result['rubric']})")
+        for line in result["failed"]:
+            print(f"  failed: {line}")
+        for line in result["unreadable"]:
+            print(f"  unreadable: {line}")
+    else:
+        review.build_table(Path(args.out), args.model)
+    path = review.write_page(Path(args.out), Path(args.html) if args.html else None, args.model)
+    print(f"reviews written to {path} (private data: keep it on this machine)")
     return 0
 
 
@@ -227,6 +323,17 @@ def build_parser() -> argparse.ArgumentParser:
     db.add_argument("--weeks", type=int, default=12)
     db.add_argument("--html", help="where to write the page (default: <out>/dashboard.html)")
     db.set_defaults(func=cmd_dashboard)
+    from aif_insights.assess import DEFAULT_MODEL
+    rv = sub.add_parser("review", help="judge each agent session with the rubric, and write its page")
+    rv.add_argument("--model", default=DEFAULT_MODEL)
+    rv.add_argument("--workers", type=int, default=3, help="parallel calls through Claude Code")
+    rv.add_argument("--limit", type=int, default=None, help="at most this many model calls (newest first)")
+    rv.add_argument("--user", default=None, help="only this person's sessions (default: everyone's)")
+    rv.add_argument("--page-only", action="store_true", help="only rebuild the table and the page")
+    rv.add_argument("--out", default=str(DEFAULT_OUT))
+    rv.add_argument("--cache", default=str(DEFAULT_CACHE))
+    rv.add_argument("--html", default=None, help="where to write the page (default: derived/reviews.html)")
+    rv.set_defaults(func=cmd_review)
     dp = sub.add_parser("deploys", help="record Dokploy deployments and join them to merged PRs")
     dp.add_argument("--config")
     dp.add_argument("--out", default=str(DEFAULT_OUT))
@@ -237,6 +344,49 @@ def build_parser() -> argparse.ArgumentParser:
     dk.add_argument("--stdin", action="store_true",
                     help="read the key from standard input (a pipe) instead of asking")
     dk.set_defaults(func=cmd_dokploy_key)
+    from aif_insights.calibrate import DEFAULT_DIR
+    ca = sub.add_parser("calibrate", help="rubric calibration: sample, digest, labels")
+    steps = ca.add_subparsers(dest="step", required=True)
+    cs = steps.add_parser("sample", help="pick sessions, write digests and a labelling page")
+    cs.add_argument("--user", required=True, help="whose sessions (as in the archive)")
+    cs.add_argument("--n", type=int, default=30)
+    cs.add_argument("--seed", type=int, default=1)
+    cs.add_argument("--out", default=str(DEFAULT_OUT))
+    cs.add_argument("--cache", default=str(DEFAULT_CACHE))
+    cs.add_argument("--dir", default=str(DEFAULT_DIR))
+    cd = steps.add_parser("digest", help="print one session's digest")
+    cd.add_argument("agent", choices=["claude-code", "codex"])
+    cd.add_argument("session_id")
+    cd.add_argument("--user", required=True)
+    cd.add_argument("--cache", default=str(DEFAULT_CACHE))
+    cc = steps.add_parser("check", help="the short blind check: interactive sessions, two questions")
+    cc.add_argument("--n", type=int, default=10)
+    cc.add_argument("--seed", type=int, default=7)
+    cc.add_argument("--dir", default=str(DEFAULT_DIR))
+    cc.add_argument("--round", type=int, default=1,
+                    help="2 or later: fresh interactive sessions from the archive, added to the set")
+    cc.add_argument("--user", help="whose sessions (default: the set's)")
+    cc.add_argument("--out", default=str(DEFAULT_OUT))
+    cc.add_argument("--cache", default=str(DEFAULT_CACHE))
+    cl = steps.add_parser("labels", help="check and store the labelling page's export")
+    cl.add_argument("file")
+    cl.add_argument("--dir", default=str(DEFAULT_DIR))
+    cr = steps.add_parser("run", help="send the digests to the candidate models (one batch)")
+    cr.add_argument("--wait", action="store_true", help="wait for the batch to finish")
+    cr.add_argument("--via", choices=["batch", "claude-code"], default="batch",
+                    help="the Message Batches API (API key) or Claude Code (subscription)")
+    cr.add_argument("--workers", type=int, default=3, help="parallel calls with --via claude-code")
+    cr.add_argument("--models", nargs="+", default=None, help="which candidate models (default: all three)")
+    cr.add_argument("--dir", default=str(DEFAULT_DIR))
+    cp = steps.add_parser("report", help="agreement of each model with the labels")
+    cp.add_argument("--rubric", default=None, help="which rubric version's answers (default: the current)")
+    cp.add_argument("--dir", default=str(DEFAULT_DIR))
+    cn = steps.add_parser("consistency", help="do Sonnet and Opus agree as well as the baseline?")
+    cn.add_argument("--rubric", default=None, help="which rubric version's answers (default: the current)")
+    cn.add_argument("--dir", default=str(DEFAULT_DIR))
+    ck = steps.add_parser("key", help="store an Anthropic API key in the Keychain")
+    ck.add_argument("--stdin", action="store_true", help="read the key from standard input")
+    ca.set_defaults(func=cmd_calibrate)
     return p
 
 

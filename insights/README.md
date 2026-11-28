@@ -206,6 +206,114 @@ The rules are listed at the top of `aif_insights/deploys.py`. Known limits:
 - services that deploy a prebuilt image, not a GitHub branch, are left out;
 - failure and recovery exist only from the day recording began.
 
+## Rubric calibration (phase A3, step 1)
+
+Before an LLM rubric is trusted, people label a sample of sessions and its
+answers are compared against theirs (the bar: 90% agreement on outcome, 75% on
+the main struggle). Step 1 builds the sample and the labelling page:
+
+```bash
+aif-insights calibrate sample --user alice     # 30 sessions, digests, label.html
+aif-insights calibrate digest codex <session-id> --user alice   # one digest
+aif-insights calibrate check                  # the short blind check: check.html
+aif-insights calibrate labels ~/Downloads/check-v0.json         # check and store an export
+```
+
+A **digest** is a compact, deterministic timeline of one session: what the
+person asked, what the agent said, which files it read and edited, failed
+commands, test runs and their results, interruptions, git and PR steps, and how
+it ended. It is capped at about 12K tokens; a longer session keeps its start
+and end and drops the middle. People and the model judge the same digest,
+never the raw transcript.
+
+The sample spreads 30 agent sessions over agent and mode with a fixed seed.
+Batch calls, empty sessions and sessions missing their main thread are left
+out. Rerunning `sample` keeps the drawn set; remove the folder to draw again.
+
+Everything goes to `~/.local/share/aif-insights/calibration/`. It holds private
+data: keep it on your machine and never commit it. The exported labels are
+hand work: keep a copy.
+
+Step 2 runs the rubric on the same digests and compares:
+
+```bash
+pip install 'aif-insights[rubric]'           # the Anthropic SDK
+aif-insights calibrate key                   # once: store an API key in the Keychain
+aif-insights calibrate run --wait            # one batch: 30 sessions x Haiku, Sonnet, Opus
+aif-insights calibrate report                # agreement per model, and the pick
+```
+
+Without an API key, `aif-insights calibrate run --via claude-code` sends the same
+system prompt, digest and schema through `claude -p` (no tools), which runs on a
+Claude subscription. It makes the calls one by one, three at a time, and a
+rerun only retries the answers that are missing.
+
+The key can also come from `ANTHROPIC_API_KEY` or an `ant auth login` profile.
+The batch costs well under a dollar at batch prices. `run` remembers the batch,
+so rerunning it collects the results instead of sending a second one.
+
+The report compares each model with the labels. A person's labels count first.
+Reference labels made with more evidence than the digest (the full transcript,
+the PR's fate, later sessions) can fill in the rest, but only if they agreed
+with the person on the blind-check sessions at the same bar the models must
+meet. The bar is 90% agreement on outcome and 75% on the primary struggle; the
+cheapest model that clears it is recommended.
+
+The blind check itself is short. `aif-insights calibrate check` draws 10
+interactive sessions from the set, the ones the person was in and can recall,
+and leaves out any with no message from them. Each session is a card with the
+person's messages, the agent's reply to each and the agent's last message,
+with the full digest folded away. Each card asks two questions: how the session
+ended and what cost the most time. Its export goes through `calibrate labels`
+like the full page's. Headless sessions, often started by another agent, are
+not in the check: the report shows agreement per mode and says which modes were
+compared against reference labels only.
+
+`aif-insights calibrate check --round 2` draws 10 fresh interactive sessions
+from the archive, adds them to the set and writes `check-2.html`. Labels from
+each round add up. A rubric reworded after round 1 was tuned on those sessions,
+so the report scores each round apart, and the later rounds give the fair
+score. Model answers are kept per rubric version
+(`assessments/rubric=<version>/`); `calibrate report --rubric v0` shows an
+older one.
+
+## Session reviews (phase A3, step 3)
+
+```bash
+aif-insights review                 # judge every agent session not yet judged, then write reviews.html
+aif-insights review --limit 20      # at most 20 model calls, newest sessions first
+aif-insights review --page-only     # rebuild reviews.parquet and the page from stored answers
+aif-insights calibrate consistency  # after a rubric change: do Sonnet and Opus still agree?
+```
+
+Each agent session is turned into its digest and judged by Sonnet 5.5 with the
+current rubric, through `claude -p` on a Claude subscription. Everyone's
+sessions in the archive are judged; `--user NAME` narrows a run to one person. Batch calls are
+left out, and so are sessions with nothing to judge: no tool call, and only
+slash commands from the person.
+
+The answer gives the task, the outcome, the struggles that cost real time
+(category, root cause and a fix hint), and the reasoning behind each, citing
+timeline lines. A session is judged again only when its digest changed (it
+went on) or the rubric changed.
+
+Answers are stored one file per session under
+`derived/reviews/rubric=<version>/<model>/`, beside the digests they judged.
+They are gathered into `derived/reviews.parquet`.
+
+- The dashboard's **Session reviews** section charts the weekly share
+  completed, abandoned or failed, and smooth. It lists the most common
+  struggles and root causes, and the latest fix hints.
+- `reviews.html` lists every session with its reasoning; each `[line]` links to
+  the digest.
+
+All of it quotes prompts and agent messages, so it stays on this machine.
+
+This is the model's reading of the transcript, not the person's experience.
+The blind check showed the two differ (see the roadmap, A3). The rubric is
+guarded by consistency instead: two strong models must keep agreeing as well
+as they did when the decision was made.
+
 ## Development
 
 ```bash
