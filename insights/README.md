@@ -74,8 +74,9 @@ ready, because the first upload starts as soon as setup finishes. It then:
   existing history in the background, which can take a while;
 - installs a daily job (06:30) that runs `aif-insights daily`: it rebuilds the
   session table, reviews new or changed sessions (at most 40 a day, through
-  Claude Code on your subscription) and rewrites the dashboard and review page.
-  A failed step is logged and the pages are still rebuilt. Its log is
+  Claude Code on your subscription), writes the weekly report when last week's
+  is missing (so on Mondays, or the first run after), and rewrites the dashboard
+  and review page. A failed step is logged and the pages are still rebuilt. Its log is
   `~/Library/Logs/aif-insights-daily.log`.
 
 To add only the daily job to a Mac that is already set up:
@@ -344,6 +345,53 @@ This is the model's reading of the transcript, not the person's experience.
 The blind check showed the two differ (see the roadmap, A3). The rubric is
 guarded by consistency instead: two strong models must keep agreeing as well
 as they did when the decision was made.
+
+## Weekly report (phase A3, step 4)
+
+```bash
+aif-insights weekly                     # the last complete week, one Opus call
+aif-insights weekly --week 2026-W47     # any earlier week
+aif-insights weekly --facts-only        # the gathered numbers and findings, no model call
+```
+
+The week's numbers are gathered without a model: the session and PR KPIs next
+to the mean of the 4 weeks before, the hours the agent waited for a person
+(team totals per agent: the report names no one),
+and every struggle the reviews listed, with about how many minutes of work it
+took. Minutes come from the clock times of the struggle's timeline lines;
+gaps of 10 minutes or more are waiting and left out, and a session's
+overlapping struggles count each minute once. The costliest sessions come with
+their review's reasoning. Raw transcripts are not read.
+
+One Opus call through Claude Code turns the facts into the report: a summary,
+what changed and the likely cause, 3 to 5 proposed changes to the factory's
+configuration (CLAUDE.md, AGENTS.md, a skill, a hook, a setting), each naming
+the KPI it should move and the sessions behind it, and caveats. Session keys
+the model cites that are not in the facts are dropped and noted. A run costs
+about $0.15 at list price, on the subscription.
+
+Written to `derived/weekly/`: `<week>.html` (linked from the dashboard; its
+session links open that session in `reviews.html`), `<week>.md` and
+`<week>.json`. The report lists five random sessions of the week for the weekly
+spot check: read each one's reasoning against its digest. Private data: it
+stays on this machine.
+
+`derived/weekly/findings.json` holds the recurring struggles, decided from the
+numbers, not by the model: a struggle and root cause that cost at least 30
+minutes this week and appeared in at least 3 sessions over the last 5 weeks.
+Its evidence is counts, minutes, session keys and proposal titles; no prompt
+or transcript text. The factory files one issue per finding, and recognises it
+in later weeks by the struggle and root cause:
+
+```bash
+# factory.config.json: {"factory": {"name": "insights",
+#   "source": {"provider": "github", "repo": "OWNER/REPO"},
+#   "observe": {"provider": "null", "collectors": "software_factory.loop.findings:collectors"},
+#   "data": {"provider": "dict"}}}
+FACTORY_FINDINGS=~/.local/share/aif-insights/derived/weekly/findings.json \
+  factory -c factory.config.json observe --target insights          # plan only
+#   ... observe --target insights --apply                            # file the issues
+```
 
 ## Development
 

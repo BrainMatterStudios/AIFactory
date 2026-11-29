@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from aif_insights import cli, dashboard, derive, review
+from aif_insights import cli, dashboard, derive, review, weekly
 
 
 def _args(tmp_path):
@@ -25,6 +25,7 @@ def test_daily_runs_every_step_and_reports_a_failed_one(tmp_path, monkeypatch, c
     monkeypatch.setattr(review, "review", judge)
     monkeypatch.setattr(dashboard, "write", lambda out, weeks: steps.append("dashboard") or out / "d.html")
     monkeypatch.setattr(review, "write_page", lambda out: steps.append("page") or out / "r.html")
+    monkeypatch.setattr(weekly, "due", lambda out: None)
 
     assert cli.cmd_daily(_args(tmp_path)) == 1
     assert steps == ["extract", ("review", 7), "dashboard", "page"]
@@ -39,5 +40,6 @@ def test_daily_succeeds_when_every_step_does(tmp_path, monkeypatch):
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: {"assessed": 0, "unchanged": 3, "failed": []})
     monkeypatch.setattr(dashboard, "write", lambda out, weeks: out / "d.html")
     monkeypatch.setattr(review, "write_page", lambda out: out / "r.html")
+    monkeypatch.setattr(weekly, "due", lambda out: None)
     assert cli.cmd_daily(_args(tmp_path)) == 0
     assert cli.build_parser().parse_args(["daily"]).limit == cli.DAILY_REVIEW_LIMIT

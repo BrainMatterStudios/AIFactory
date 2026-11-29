@@ -95,6 +95,7 @@ def test_page_links_cited_lines_to_the_digest_and_escapes(world):
     assert 'href="#codex-s0-L3">[3]</a>' in page and 'id="codex-s0-L3"' in page
     assert "add &lt;retry&gt;" in page and "add <retry>" not in page
     assert 'data-outcome="failed"' in page and "3 agent sessions" in page
+    assert '<details class="s" id="codex-s0"' in page and "openHash()" in page  # the weekly report links here
 
 
 def test_dashboard_shows_the_review_section(world, monkeypatch):
@@ -108,6 +109,10 @@ def test_dashboard_shows_the_review_section(world, monkeypatch):
         [("2026-11-23", "codex", "interactive", 3, 0.67, 0.33, 0.67)]))
     html = dashboard.render(out, weeks=520)
     assert "Session reviews" in html and "Went smoothly" in html and 'href="reviews.html"' in html
+    assert "weekly report" not in html
+    (out / "weekly").mkdir()
+    (out / "weekly" / "2026-W47.html").write_text("report")
+    assert 'href="weekly/2026-W47.html">2026-W47</a>' in dashboard.render(out, weeks=520)
 
 
 def test_consistency_against_the_baseline(tmp_path):

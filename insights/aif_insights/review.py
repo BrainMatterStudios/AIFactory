@@ -403,7 +403,7 @@ def page(out: Path = DEFAULT_OUT, model: str = assess.DEFAULT_MODEL) -> str:
         digest_text = digest_file.read_text(encoding="utf-8") if digest_file.is_file() else ""
         when = str(r.get("first_ts") or "")[:16].replace("T", " ")
         cards.append(f"""
-<details class="s" data-outcome="{html.escape(a['outcome']['status'])}" data-struggle="{html.escape(' '.join(sorted({s['category'] for s in struggles})) or 'none')}"
+<details class="s" id="{html.escape(r['key'])}" data-outcome="{html.escape(a['outcome']['status'])}" data-struggle="{html.escape(' '.join(sorted({s['category'] for s in struggles})) or 'none')}"
   data-agent="{html.escape(r['agent'])}" data-mode="{html.escape(str(r.get('mode')))}" data-user="{html.escape(str(r.get('user')))}">
 <summary><span class="when">{html.escape(when)}</span>
 <span class="tag o-{html.escape(a['outcome']['status'])}">{html.escape(a['outcome']['status'])}</span>
@@ -489,7 +489,17 @@ document.addEventListener("click", e => {{
   const line = document.getElementById(a.getAttribute("href").slice(1)); if (!line) return;
   const d = line.closest("details.d"); if (d) d.open = true;
 }});
+function openHash() {{
+  // A link from the weekly report names one session: open it and show it.
+  const el = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (!el) return;
+  const s = el.closest("details.s"); if (s) {{ s.hidden = false; s.open = true; }}
+  const d = el.closest("details.d"); if (d) d.open = true;
+  el.scrollIntoView({{block: "start"}});
+}}
+window.addEventListener("hashchange", openHash);
 apply();
+openHash();
 </script>
 </body></html>
 """

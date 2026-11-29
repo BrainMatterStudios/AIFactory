@@ -184,6 +184,10 @@ def render(out: Path = DEFAULT_OUT, weeks: int = 12) -> str:
         rcolumns, rrows = [], []
     r_weeks, r_series = _series(rcolumns, rrows) if rrows else ([], {})
     tops = review.top_counts(review.load(out), weeks)
+    from aif_insights.weekly import latest
+    report = latest(out)
+    weekly_link = (f' The latest weekly report: <a href="weekly/{html.escape(report.name)}">{html.escape(report.stem)}</a>.'
+                   if report else "")
     names = sorted(set(s_series) | set(p_series) | set(b_series) | set(d_series) | set(r_series))
     colors = {n: i % len(SERIES) + 1 for i, n in enumerate(names)}  # entity -> fixed slot
     slots = "\n".join(f"  --s{i}: {light};" for i, (light, _) in enumerate(SERIES, 1))
@@ -264,7 +268,7 @@ Hover a point for its value; each chart has a table.</p>
 <div class="grid-cards">{s_cards}</div>
 <h2>Session reviews</h2>
 <p class="sub">Each agent session judged by a model from its digest, with reasoning you can check: open
-<a href="reviews.html">the session reviews</a>. These are the model's reading of the transcript, not the person's
+<a href="reviews.html">the session reviews</a>.{weekly_link} These are the model's reading of the transcript, not the person's
 experience. The lists count every struggle in the last {int(weeks)} weeks, not only the main one.</p>
 <div class="grid-cards">{r_cards}</div>
 <h2>Pull requests</h2>

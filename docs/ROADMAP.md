@@ -54,7 +54,7 @@ come from scope estimates, not commitments.
 | **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, no change since 2026-11-24:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer. Next: bot identity, dispatcher on the VPS, first 5 issues |
 | **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops. The exit test cannot be measured until the reconciliation job exists |
 | **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac. Open: Grafana panels, VPS job, Codex PR links |
-| **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Half done:** every session reviewed with reasoning, long sessions read in parts and judged by Opus. Next: the weekly report and the weekly spot check |
+| **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29). Open: filing the findings as issues (dry run done), the weekly spot checks |
 | **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | From week 6, ongoing |
 
 Every session from day one is collected, including those run through the
@@ -299,15 +299,24 @@ KPI is hours waiting per active hour. **Daily job:**
   9 times in 10. The consistency check of long sessions has Opus write the
   notes too, so it measures how much the verdict depends on the notes. (A check
   with Sonnet as the judge only measured Sonnet again: 6 in 10.)
-- Weekly synthesis runs on Opus 5.5 (or Fable 5.2) over DuckDB aggregates. It
+- Weekly synthesis runs on Opus 5.5 over the week's aggregates. It
   produces:
   - a report;
   - 3 to 5 proposals, each naming the KPI it should move;
   - findings in the `{name, verdict, evidence}` collector shape, filed through
     the existing harvester, so a recurring struggle updates one issue instead
     of creating a new one.
+- **Status (step 4, 2026-11-29):** built. `aif-insights weekly` gathers the
+  numbers without a model, including about how many minutes of work each
+  struggle took by the clock (waits of 10 minutes or more left out), and one
+  Opus call writes the report (about 30 seconds, $0.16 at list price). The
+  daily job writes it for the last complete week when it is missing. Which
+  struggles become findings is decided from the numbers, not the model: at
+  least 30 minutes this week and 3 sessions over 5 weeks. The factory reads
+  them through `software_factory.loop.findings`.
 - Weekly spot check: a human reads 5 random sessions' reasoning against their
-  digests. The aim is to catch misreadings, not to score agreement.
+  digests. The aim is to catch misreadings, not to score agreement. Each
+  report lists the 5, linked to the review page.
 
 ## L3: closed loop (from week 6)
 

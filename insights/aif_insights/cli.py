@@ -12,7 +12,8 @@
     aif-insights dokploy-key NAME [--stdin]  (macOS: store a panel's API key)
     aif-insights calibrate sample|digest|check|labels|run|report|consistency|key ...   (rubric calibration, A3)
     aif-insights review [--limit N]   judge each agent session with the rubric (A3)
-    aif-insights daily               extract, review new sessions, rebuild the pages
+    aif-insights weekly [--week 2026-W48] [--facts-only]   the weekly report and findings (A3)
+    aif-insights daily               extract, review new sessions, the weekly report when due, the pages
 """
 from __future__ import annotations
 
@@ -338,6 +339,17 @@ def cmd_daily(args) -> int:
     except Exception as exc:
         print(f"review failed: {type(exc).__name__}: {exc}", flush=True)
         failed.append("review")
+    from aif_insights import weekly
+
+    label = weekly.due(out)
+    if label:
+        try:
+            result = weekly.write(out, label)
+            print(f"weekly report {label} written to {result['html']} ({result['proposals']} proposals, "
+                  f"{result['findings']} findings)", flush=True)
+        except Exception as exc:
+            print(f"weekly report {label} failed: {type(exc).__name__}: {exc}"[:400], flush=True)
+            failed.append("weekly")
     try:
         print(f"dashboard written to {write(out, 12)}", flush=True)
         print(f"reviews written to {review.write_page(out)}", flush=True)
@@ -346,6 +358,24 @@ def cmd_daily(args) -> int:
         failed.append("pages")
     print(f"== done {stamp()}" + (f" with failures: {', '.join(failed)}" if failed else ""), flush=True)
     return 1 if failed else 0
+
+
+def cmd_weekly(args) -> int:
+    from aif_insights import weekly
+
+    try:
+        result = weekly.write(Path(args.out), args.week, model=args.model, facts_only=args.facts_only)
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if args.facts_only:
+        print(f"facts for {result['week']} written to {result['facts']}; {result['findings']} findings")
+        return 0
+    print(f"weekly report {result['week']}: {result['proposals']} proposals, {result['findings']} findings")
+    for note in result["notes"]:
+        print(f"  note: {note}")
+    print(f"written to {result['html']} and {result['md']} (private data: keep them on this machine)")
+    return 0
 
 
 def cmd_setup(_args) -> int:
@@ -413,7 +443,14 @@ def build_parser() -> argparse.ArgumentParser:
     rv.add_argument("--cache", default=str(DEFAULT_CACHE))
     rv.add_argument("--html", default=None, help="where to write the page (default: derived/reviews.html)")
     rv.set_defaults(func=cmd_review)
-    dl = sub.add_parser("daily", help="extract, review new sessions, rebuild the pages (the daily job)")
+    from aif_insights.weekly import WEEKLY_MODEL
+    wk = sub.add_parser("weekly", help="write the weekly report and its findings")
+    wk.add_argument("--week", default=None, help="ISO week such as 2026-W48 (default: the last complete week)")
+    wk.add_argument("--model", default=WEEKLY_MODEL)
+    wk.add_argument("--facts-only", action="store_true", help="write the facts and findings, no model call")
+    wk.add_argument("--out", default=str(DEFAULT_OUT))
+    wk.set_defaults(func=cmd_weekly)
+    dl = sub.add_parser("daily", help="extract, review new sessions, the weekly report when due, the pages (the daily job)")
     dl.add_argument("--config")
     dl.add_argument("--out", default=str(DEFAULT_OUT))
     dl.add_argument("--cache", default=str(DEFAULT_CACHE))
