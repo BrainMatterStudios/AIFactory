@@ -15,6 +15,9 @@ to 5 proposals. Each proposal is a change to the factory's configuration
 (CLAUDE.md, AGENTS.md, a skill, a hook, a setting) that names the KPI it should
 move. The model sees only the facts; the numbers in the report are the facts'.
 
+Changes already shipped from earlier proposals (see `changes`) come with
+their KPI before and after, so the report can say whether each one helped.
+
 Written under `derived/weekly/`: `<week>.json` (facts and answer), `<week>.md`
 and `<week>.html`, plus five random sessions of the week for a person to read
 against their digests (the weekly spot check). It is private data: it stays on
@@ -48,7 +51,7 @@ from aif_insights import assess, calibrate, review
 from aif_insights.derive import DEFAULT_OUT, KPI_SQL, PR_KPI_SQL
 
 WEEKLY_MODEL = "claude-opus-5-5"
-REPORT_VERSION = "w1"
+REPORT_VERSION = "w2"
 BASELINE_WEEKS = 4
 TOP_SESSIONS = 10
 SPOT_CHECK = 5
@@ -185,8 +188,22 @@ def _week_start(ts: str | None) -> date | None:
     return local - timedelta(days=local.weekday())
 
 
+def _session_repos(out: Path) -> dict[tuple, list[str]]:
+    """(agent, user, session id) -> the repositories its PRs went to. The
+    working folder's name is not the repository's, so proposals name these."""
+    if not (out / "links.parquet").is_file():
+        return {}
+    rows = _query("SELECT DISTINCT agent, \"user\", session_id, repo FROM read_parquet('{path}/links.parquet') "
+                  "ORDER BY repo", path=out.as_posix())
+    found: dict[tuple, list[str]] = defaultdict(list)
+    for r in rows:
+        found[(r["agent"], r["user"], str(r["session_id"]))].append(r["repo"])
+    return found
+
+
 def _review_facts(out: Path, start: date, label: str, records: list[dict]) -> dict:
     digests = out / "reviews" / "digests"
+    repos = _session_repos(out)
     weeks = [start - timedelta(days=7 * i) for i in range(BASELINE_WEEKS, -1, -1)]
     by_week: dict[date, list[dict]] = defaultdict(list)
     for r in records:
@@ -238,6 +255,8 @@ def _review_facts(out: Path, start: date, label: str, records: list[dict]) -> di
         if ss:
             costly.append({"session": r["key"], "agent": r.get("agent"),
                            "mode": r.get("mode"), "project": r.get("project"),
+                           "repos": repos.get((r.get("agent"), r.get("user"), str(
+                               r.get("session_id") or r["key"].removeprefix(f"{r.get('agent')}-"))), []),
                            "outcome": r["answer"]["outcome"]["status"], "task": r["answer"]["task"]["summary"],
                            "struggle_minutes": covered_minutes(
                                [sp for s in r["answer"].get("struggles") or [] if (sp := _span(s))], clock),
@@ -252,8 +271,11 @@ def _review_facts(out: Path, start: date, label: str, records: list[dict]) -> di
 
 
 def gather(out: Path = DEFAULT_OUT, week: str | None = None, today: date | None = None,
-           records: list[dict] | None = None) -> dict:
-    """The week's facts, from the session table, the PR links and the reviews."""
+           records: list[dict] | None = None, registry: Path | None = None) -> dict:
+    """The week's facts, from the session table, the PR links, the reviews and
+    the registry of shipped changes (`changes.DEFAULT_REGISTRY` unless given)."""
+    from aif_insights import changes
+
     out = out.expanduser()
     start, label = week_of(week, today)
     table = (out / "sessions").as_posix()
@@ -272,7 +294,9 @@ def gather(out: Path = DEFAULT_OUT, week: str | None = None, today: date | None 
             "session_kpis": _compare(sessions, wk, ("agent", "mode"), {"week"}),
             "waiting": _compare(waits, wk, ("agent",), {"week"}),
             "pr_kpis": _compare(prs, wk, ("agent", "mode"), {"week"}),
-            "reviews": _review_facts(out, start, label, records)}
+            "reviews": _review_facts(out, start, label, records),
+            "shipped_changes": changes.measure(out, start + timedelta(days=7),
+                                               registry=registry or changes.DEFAULT_REGISTRY, records=records)}
 
 
 # --- the report -----------------------------------------------------------------------
@@ -315,7 +339,10 @@ model from its timeline: its outcome and the struggles that cost real time, each
 category, a root cause and about how many minutes of work it took by the clock (gaps of 10
 minutes or more are waiting, not counted). Struggles of one session can overlap, so their
 minutes do not add up to the session's; struggle_minutes per session and in total count each
-minute once. The costliest sessions come with the review's reasoning and fix hints.
+minute once. The costliest sessions come with the review's reasoning and fix hints, and the
+repositories their PRs went to (repos); the project is only the working folder's name.
+shipped_changes lists configuration changes already made from earlier proposals, each with its
+KPI before it shipped and since (value and count) and a verdict computed from the numbers.
 
 Write:
 - summary: at most 120 words. What stood out this week, with numbers from the facts.
@@ -329,7 +356,9 @@ Write:
   {", ".join(sorted(KPI_NAMES))} (struggle_minutes is the reviews' total struggle time), and
   which way. Back it with session keys from the facts (evidence_sessions) and say why it should
   work. Prefer the struggles that cost the most minutes in the most sessions. Do not propose
-  more reviews, more measurement or more models; propose changes to how the agents work.
+  more reviews, more measurement or more models; propose changes to how the agents work. Name
+  the repository from repos, not the project. Do not propose again a change listed in
+  shipped_changes; if one is worse, say so in changes and you may propose replacing it.
 - caveats: what the facts cannot show (small samples, the reviews are a model's reading).
 
 Use only numbers and session keys from the facts. Do not invent sessions or values. Plain
@@ -393,7 +422,16 @@ def markdown(doc: dict) -> str:
         lines += [f"{i}. **{p['title']}** ({p['change_kind']}; targets {p['struggle']}; "
                   f"{p['kpi']} should go {p['expected']})", f"   {p['change']}", f"   Why: {p['why']}",
                   f"   Sessions: {', '.join(p['evidence_sessions']) or 'none'}", ""]
-    lines += ["## Struggles this week", "", "| Struggle | Root cause | Sessions | Minutes | Sessions a week before |",
+    lines += ["## Shipped changes", ""]
+    shipped = f.get("shipped_changes") or []
+    if shipped:
+        lines += ["| Change | Repo | KPI | Shipped | Before (n) | Since (n) | Verdict |", "|---|---|---|---|---|---|---|"]
+        lines += [f"| {c['title']} | {c['repo']} | {c['kpi']} ({c['better']} is better) | {c['shipped']} | "
+                  f"{_val(c['before'])} ({c['before_n']}) | {_val(c['after'])} ({c['after_n']}) | {c['verdict']} |"
+                  for c in shipped]
+    else:
+        lines += ["None registered yet."]
+    lines += ["", "## Struggles this week", "", "| Struggle | Root cause | Sessions | Minutes | Sessions a week before |",
               "|---|---|---|---|---|"]
     lines += [f"| {s['struggle']} | {s['root_cause']} | {s['sessions']} | {s['minutes']} | "
               f"{_val(s['sessions_per_week_before'])} |" for s in r["struggles"]] or ["| none | | | | |"]
@@ -423,6 +461,12 @@ def page(doc: dict) -> str:
     rows = "".join(f"<tr><td>{e(s['struggle'])}</td><td>{e(s['root_cause'])}</td><td class=\"n\">{s['sessions']}</td>"
                    f"<td class=\"n\">{s['minutes']}</td><td class=\"n\">{_val(s['sessions_per_week_before'])}</td></tr>"
                    for s in r["struggles"]) or '<tr><td colspan="5">none</td></tr>'
+    shipped = "".join(
+        f"<tr><td>{e(c['title'])}</td><td>{e(c['repo'])}</td><td>{e(c['kpi'])} "
+        f"<span class=\"sub\">({e(c['better'])} is better)</span></td><td>{e(c['shipped'])}</td>"
+        f"<td class=\"n\">{e(_val(c['before']))} ({c['before_n']})</td>"
+        f"<td class=\"n\">{e(_val(c['after']))} ({c['after_n']})</td><td>{e(c['verdict'])}</td></tr>"
+        for c in f.get("shipped_changes") or []) or '<tr><td colspan="7">None registered yet.</td></tr>'
     spot = "".join(f"<li>{link(k)}</li>" for k in r["spot_check"]) or "<li>no sessions reviewed this week</li>"
     notes = ("<h2>Notes on this run</h2><ul>" + "".join(f"<li>{e(n)}</li>" for n in doc["notes"]) + "</ul>"
              if doc.get("notes") else "")
@@ -452,6 +496,11 @@ model wrote the words. Private data: keep this page on this machine.</p>
 <p>{e(a['summary'])}</p>
 <h2>What changed</h2><ul>{changes}</ul>
 <h2>Proposals</h2><ol>{proposals}</ol>
+<h2>Shipped changes</h2>
+<p class="sub">Changes made from earlier proposals, with their KPI over the {BASELINE_WEEKS} weeks before they shipped
+and since. The verdict comes from the numbers; small counts can still mislead.</p>
+<div class="wrap"><table><thead><tr><th>Change</th><th>Repo</th><th>KPI</th><th>Shipped</th><th>Before (n)</th>
+<th>Since (n)</th><th>Verdict</th></tr></thead><tbody>{shipped}</tbody></table></div>
 <h2>Struggles this week</h2>
 <p class="sub">Every struggle the reviews listed, with about how many minutes of work it took by the clock
 (gaps of {GAP_MIN} minutes or more are waiting and left out). Struggles in one session can overlap.</p>

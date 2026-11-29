@@ -376,6 +376,34 @@ session links open that session in `reviews.html`), `<week>.md` and
 spot check: read each one's reasoning against its digest. Private data: it
 stays on this machine.
 
+## Shipped changes (phase L3)
+
+When a proposal ships, record it in `~/.config/aif-insights/changes.toml`:
+
+```toml
+[[change]]
+id = "pre-push-checks"                  # short and unique
+title = "Block pushes that fail the known checks"
+repo = "owner/name"                     # or "*" for a change to every repository
+kpi = "first_pass_ci"                   # a KPI name from the weekly report
+shipped = 2026-12-01                    # the day it took effect, no quotes
+pr = "owner/name#123"                   # optional
+proposal = "2026-W47 #2"                # optional
+```
+
+```bash
+aif-insights changes                    # each change's KPI before and after
+```
+
+Each change's KPI is measured over the 4 weeks before it shipped and over the
+time since, with the count behind each number. PR KPIs count the PRs opened in
+that repository; session and review KPIs count the sessions linked to a PR in
+it (with `"*"`, every session). The verdict is better, worse, about the same
+(within 5%), or too early (less than a week, or fewer than 5 PRs or sessions
+since). The weekly report shows the same table, and the model is told not to
+propose a shipped change again. Nothing is reverted automatically: a person
+reads the verdict and decides.
+
 `derived/weekly/findings.json` holds the recurring struggles, decided from the
 numbers, not by the model: a struggle and root cause that cost at least 30
 minutes this week and appeared in at least 3 sessions over the last 5 weeks.

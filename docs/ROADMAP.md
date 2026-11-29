@@ -54,8 +54,8 @@ come from scope estimates, not commitments.
 | **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, no change since 2026-11-24:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer. Next: bot identity, dispatcher on the VPS, first 5 issues |
 | **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops. The exit test cannot be measured until the reconciliation job exists |
 | **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac. Open: Grafana panels, VPS job, Codex PR links |
-| **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29). Open: filing the findings as issues (dry run done), the weekly spot checks |
-| **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | From week 6, ongoing |
+| **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29), and the daily job files its findings as deduped issues (#42; first five filed 2026-11-29). Open: the weekly spot checks |
+| **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | **Started 2026-11-29:** the weekly report measures each shipped change's KPI before and after. No change shipped yet |
 
 Every session from day one is collected, including those run through the
 lean factory. The first weeks of data are therefore the lean factory's own
@@ -319,6 +319,17 @@ KPI is hours waiting per active hour. **Daily job:**
   report lists the 5, linked to the review page.
 
 ## L3: closed loop (from week 6)
+
+**Status (2026-11-29):** the measuring side is built. A person lists each
+shipped change in `~/.config/aif-insights/changes.toml` (repository, KPI, ship
+date, PR). `aif-insights changes` and the weekly report's "Shipped changes"
+section show the KPI over the 4 weeks before it shipped and since, with the
+counts behind each number, and a verdict: better, worse, about the same, or
+too early (under a week, or fewer than 5 PRs or sessions). PR KPIs count that
+repository's PRs; session and review KPIs count the sessions linked to it. The
+report now names the repositories a costly session's PRs went to. No change has
+shipped yet. That repository's first-pass CI is the first candidate's
+baseline; the figures stay in the local report.
 
 - Each accepted weekly proposal becomes a small config PR: CLAUDE.md,
   AGENTS.md, a skill, a hook, a settings change, or a dispatcher tweak.

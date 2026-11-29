@@ -13,6 +13,7 @@
     aif-insights calibrate sample|digest|check|labels|run|report|consistency|key ...   (rubric calibration, A3)
     aif-insights review [--limit N]   judge each agent session with the rubric (A3)
     aif-insights weekly [--week 2026-W48] [--facts-only]   the weekly report and findings (A3)
+    aif-insights changes             each shipped change's KPI before and after (L3)
     aif-insights daily               extract, review new sessions, the weekly report when due, the pages
 """
 from __future__ import annotations
@@ -390,6 +391,21 @@ def cmd_weekly(args) -> int:
     return 0
 
 
+def cmd_changes(args) -> int:
+    from aif_insights import changes
+
+    try:
+        rows = changes.measure(Path(args.out), registry=Path(args.registry))
+    except (ValueError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(changes.table(rows))
+    for r in rows:
+        if r.get("note"):
+            print(f"  {r['id']}: {r['note']}")
+    return 0
+
+
 def cmd_setup(_args) -> int:
     try:
         return run_setup()
@@ -462,6 +478,11 @@ def build_parser() -> argparse.ArgumentParser:
     wk.add_argument("--facts-only", action="store_true", help="write the facts and findings, no model call")
     wk.add_argument("--out", default=str(DEFAULT_OUT))
     wk.set_defaults(func=cmd_weekly)
+    from aif_insights.changes import DEFAULT_REGISTRY
+    ch = sub.add_parser("changes", help="each shipped change's KPI before and after it shipped")
+    ch.add_argument("--registry", default=str(DEFAULT_REGISTRY), help="the TOML file of shipped changes")
+    ch.add_argument("--out", default=str(DEFAULT_OUT))
+    ch.set_defaults(func=cmd_changes)
     dl = sub.add_parser("daily", help="extract, review new sessions, the weekly report when due, the pages (the daily job)")
     dl.add_argument("--config")
     dl.add_argument("--out", default=str(DEFAULT_OUT))
