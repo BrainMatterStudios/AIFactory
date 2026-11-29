@@ -351,6 +351,18 @@ def cmd_daily(args) -> int:
             print(f"weekly report {label} failed: {type(exc).__name__}: {exc}"[:400], flush=True)
             failed.append("weekly")
     try:
+        repo = load(args.config).issues_repo
+    except Exception:
+        repo = None  # no config: extract already reported it
+    if repo:
+        try:
+            filed = weekly.file_issues(out, repo)
+            if filed["status"] == "filed":
+                print(f"weekly findings {filed['week']} filed to {repo}: {filed['summary']}", flush=True)
+        except Exception as exc:
+            print(f"filing weekly findings failed: {type(exc).__name__}: {exc}"[:400], flush=True)
+            failed.append("issues")
+    try:
         print(f"dashboard written to {write(out, 12)}", flush=True)
         print(f"reviews written to {review.write_page(out)}", flush=True)
     except Exception as exc:

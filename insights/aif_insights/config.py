@@ -51,6 +51,8 @@ class Config:
     codex_root: str | None = None
     #: `[[dokploy]]` panels whose deployments `collect` snapshots (no secrets).
     dokploy: tuple[dict, ...] = ()
+    #: `[issues] repo`: where the daily job files the weekly findings (unset: it files none).
+    issues_repo: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "user", slug(self.user))
@@ -100,6 +102,7 @@ def from_dict(data: dict) -> Config:
         "claude_root": data.get("claude_root"),
         "codex_root": data.get("codex_root"),
         "dokploy": tuple(data.get("dokploy") or ()),
+        "issues_repo": (data.get("issues") or {}).get("repo"),
     }
     if "machine" in data:
         values["machine"] = data["machine"]

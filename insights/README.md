@@ -381,7 +381,20 @@ numbers, not by the model: a struggle and root cause that cost at least 30
 minutes this week and appeared in at least 3 sessions over the last 5 weeks.
 Its evidence is counts, minutes, session keys and proposal titles; no prompt
 or transcript text. The factory files one issue per finding, and recognises it
-in later weeks by the struggle and root cause:
+in later weeks by the struggle and root cause.
+
+To have the daily job file them, name the repository in the config and install
+the factory from this repository (`pipx install --force "git+https://github.com/OWNER/AIFactory@main"`,
+so `factory` is on the job's PATH):
+
+```toml
+[issues]
+repo = "OWNER/REPO"    # all findings go here, whatever repository the sessions worked in
+```
+
+After a new report it runs `factory observe --apply` once, and records success
+in `derived/weekly/<week>.filed`; a failed filing is logged and retried the next
+day. Without `[issues]` nothing is filed. By hand:
 
 ```bash
 # factory.config.json: {"factory": {"name": "insights",

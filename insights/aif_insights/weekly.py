@@ -33,8 +33,11 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import random
 import re
+import shutil
+import subprocess
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -53,6 +56,7 @@ FINDING_MIN_SESSIONS = 3
 FINDING_MIN_MINUTES = 30
 GAP_MIN = 10
 FINDINGS_FILE = "findings.json"
+FACTORY_TARGET = "insights"
 
 #: The KPIs a proposal may name, with the direction that is better.
 KPI_NAMES = {
@@ -503,3 +507,51 @@ def due(out: Path = DEFAULT_OUT, today: date | None = None) -> str | None:
     """The last complete week's label if its report is not written yet."""
     _, label = week_of(None, today)
     return None if (out.expanduser() / "weekly" / f"{label}.html").is_file() else label
+
+
+# --- filing the findings ----------------------------------------------------------------
+
+def factory_config(repo: str) -> dict:
+    """The factory settings that read `findings.json` and file to `repo`."""
+    return {"factory": {"name": "aif-insights",
+                        "source": {"provider": "github", "repo": repo},
+                        "observe": {"provider": "null",
+                                    "collectors": "software_factory.loop.findings:collectors"},
+                        "data": {"provider": "dict"}}}
+
+
+def file_issues(out: Path = DEFAULT_OUT, repo: str | None = None, *, run=subprocess.run,
+                which=shutil.which) -> dict:
+    """File the latest report's findings as issues in `repo`, once per report.
+
+    Runs `factory observe --apply` (the factory reads `findings.json` and files
+    one issue per finding, or recognises the issue it filed in an earlier week).
+    A `<week>.filed` marker records success, so a failed run is retried the
+    next day and a filed week is never filed again. Raises on failure."""
+    folder = out.expanduser() / "weekly"
+    report = latest(out)
+    if not repo or report is None:
+        return {"status": "off" if not repo else "no report"}
+    week = report.stem
+    marker = folder / f"{week}.filed"
+    if marker.is_file():
+        return {"status": "already filed", "week": week}
+    found = json.loads((folder / FINDINGS_FILE).read_text(encoding="utf-8"))
+    weeks = {f.get("evidence", {}).get("week") for f in found}
+    if weeks - {week}:
+        raise RuntimeError(f"{FINDINGS_FILE} is for {', '.join(sorted(map(str, weeks)))}, not {week}: "
+                           f"rerun `aif-insights weekly --week {week}`")
+    exe = which("factory")
+    if not exe:
+        raise RuntimeError("the `factory` command is not on PATH: install the factory from this repository")
+    config = folder / "factory.json"
+    config.write_text(json.dumps(factory_config(repo), indent=1), encoding="utf-8")
+    proc = run([exe, "-c", str(config), "observe", "--target", FACTORY_TARGET, "--apply"],
+               env={**os.environ, "FACTORY_FINDINGS": str(folder / FINDINGS_FILE)},
+               capture_output=True, text=True, timeout=600)
+    text = (proc.stdout or "") + (proc.stderr or "")
+    summary = next((ln for ln in text.splitlines() if ln.startswith("harvest:")), "")
+    if proc.returncode not in (0, 1) or not summary or "SKIPPED" in summary:
+        raise RuntimeError(f"factory observe exited {proc.returncode}: {text.strip()[-300:]}")
+    marker.write_text(summary + "\n", encoding="utf-8")
+    return {"status": "filed", "week": week, "repo": repo, "summary": summary}

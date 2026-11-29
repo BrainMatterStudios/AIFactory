@@ -201,3 +201,74 @@ def test_a_failed_weekly_report_fails_the_daily_run_but_not_the_pages(tmp_path, 
     assert "weekly report 2026-W47 failed: RuntimeError: usage limit" in out and "with failures: weekly" in out
     assert "dashboard written" in out
 
+
+
+def _filing_world(tmp_path, week="2026-W47"):
+    folder = tmp_path / "weekly"
+    folder.mkdir()
+    (folder / f"{week}.html").write_text("report")
+    (folder / "findings.json").write_text(json.dumps([{"name": "agent-struggle:flaky_ci/tooling",
+                                                      "verdict": "WARN", "evidence": {"week": week}}]))
+    runs = []
+
+    def run(argv, *, env, capture_output, text, timeout):
+        runs.append((argv, env["FACTORY_FINDINGS"]))
+        return SimpleNamespace(returncode=0, stdout="[insights] overall WARN\nharvest: {'create': 1}; filed 1\n",
+                               stderr="")
+    return folder, runs, run
+
+
+def test_findings_are_filed_once_per_report(tmp_path):
+    folder, runs, run = _filing_world(tmp_path)
+    which = lambda name: f"/bin/{name}"  # noqa: E731
+    assert weekly.file_issues(tmp_path, None, run=run, which=which) == {"status": "off"}
+    result = weekly.file_issues(tmp_path, "org/repo", run=run, which=which)
+    assert result["status"] == "filed" and result["summary"].startswith("harvest:")
+    [(argv, findings)] = runs
+    assert argv[:2] == ["/bin/factory", "-c"] and argv[3:] == ["observe", "--target", "insights", "--apply"]
+    assert findings == str(folder / "findings.json")
+    config = json.loads((folder / "factory.json").read_text())["factory"]
+    assert config["source"] == {"provider": "github", "repo": "org/repo"}
+    assert weekly.file_issues(tmp_path, "org/repo", run=run, which=which)["status"] == "already filed"
+    assert len(runs) == 1
+
+
+def test_a_failed_filing_is_retried_and_mismatched_findings_refused(tmp_path):
+    folder, runs, run = _filing_world(tmp_path)
+    which = lambda name: f"/bin/{name}"  # noqa: E731
+
+    def skipped(argv, **kw):
+        return SimpleNamespace(returncode=2, stdout="harvest: SKIPPED — gh not logged in\n", stderr="")
+    with pytest.raises(RuntimeError, match="exited 2"):
+        weekly.file_issues(tmp_path, "org/repo", run=skipped, which=which)
+    assert not (folder / "2026-W47.filed").exists()
+    with pytest.raises(RuntimeError, match="not on PATH"):
+        weekly.file_issues(tmp_path, "org/repo", run=run, which=lambda name: None)
+    (folder / "2026-W48.html").write_text("newer report, older findings")
+    with pytest.raises(RuntimeError, match="not 2026-W48"):
+        weekly.file_issues(tmp_path, "org/repo", run=run, which=which)
+    assert runs == []
+
+
+def test_daily_files_the_findings_when_a_repo_is_set(tmp_path, monkeypatch, capsys):
+    args = _daily_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(weekly, "due", lambda out: None)
+    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(open_store=lambda: "store",
+                                                                     issues_repo="org/repo"))
+    monkeypatch.setattr(derive, "build", lambda store, **kw: SimpleNamespace(failed=[], lines=lambda: []))
+    monkeypatch.setattr(weekly, "file_issues", lambda out, repo: {
+        "status": "filed", "week": "2026-W47", "summary": "harvest: {'create': 1}; filed 1"})
+    assert cli.cmd_daily(args) == 0
+    assert "weekly findings 2026-W47 filed to org/repo" in capsys.readouterr().out
+
+    def broken(out, repo):
+        raise RuntimeError("factory observe exited 2")
+    monkeypatch.setattr(weekly, "file_issues", broken)
+    assert cli.cmd_daily(args) == 1
+    assert "with failures: issues" in capsys.readouterr().out
+
+
+def test_the_issues_repo_comes_from_the_config():
+    from aif_insights.config import from_dict
+    assert from_dict({"user": "u"}).issues_repo is None
+    assert from_dict({"user": "u", "issues": {"repo": "org/repo"}}).issues_repo == "org/repo"
