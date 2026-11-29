@@ -289,6 +289,16 @@ def _header(session: Session, row: dict | None) -> list[str]:
     return head
 
 
+def _size(lines: list[str]) -> int:
+    return sum(len(x) + 7 for x in lines)  # + the "[n] " number and newline
+
+
+def _shorten(lines: list[str]) -> list[str]:
+    """Agent messages cut to 120 characters (a person's words are kept)."""
+    return [(x.split(" AGENT: ", 1)[0] + " AGENT: " + _cut(x.split(" AGENT: ", 1)[1], 120))
+            if " AGENT: " in x and " PERSON: " not in x else x for x in lines]
+
+
 def _fit(lines: list[str], budget: int) -> list[str]:
     """Keep the timeline within `budget` characters: first shorten agent
     messages, then drop the middle, keeping the start and the end."""
@@ -297,8 +307,7 @@ def _fit(lines: list[str], budget: int) -> list[str]:
 
     if size(lines) <= budget:
         return lines
-    lines = [(x.split(" AGENT: ", 1)[0] + " AGENT: " + _cut(x.split(" AGENT: ", 1)[1], 120))
-             if " AGENT: " in x and " PERSON: " not in x else x for x in lines]
+    lines = _shorten(lines)
     if size(lines) <= budget:
         return lines
     head, tail, used = [], [], 0
@@ -339,6 +348,57 @@ def digest(session: Session, row: dict | None = None, budget: int = MAX_CHARS) -
             n += 1
             out.append(f"[{n}] {line}")
     return "\n".join([*head, "", "TIMELINE", *out, "", final])
+
+
+#: A long session is read in parts of about MAX_CHARS each, at most MAX_PARTS
+#: (beyond that the parts grow instead). Each part repeats the last
+#: PART_OVERLAP lines of the one before, and the final judgement sees the first
+#: and last EDGE_LINES lines beside the notes on every part.
+MAX_PARTS = 12
+PART_OVERLAP = 5
+EDGE_LINES = 40
+
+
+def read_in_parts(session: Session, row: dict | None = None, budget: int = MAX_CHARS,
+                  max_parts: int = MAX_PARTS) -> dict:
+    """The session's digest, and, when its timeline does not fit `budget`,
+    the parts to read it in instead of dropping the middle.
+
+    Returns {"digest", "parts", "opening", "closing"}. For a session that fits,
+    `digest` is exactly `digest()` and `parts` is empty. For a long one,
+    `digest` is the whole timeline (agent messages shortened), numbered once,
+    so a line number means the same line in every part, in the notes and on
+    the review page."""
+    if session.main is None:
+        raise ValueError(f"session {session.session_id} has no main thread")
+    head = _header(session, row)
+    final = f"FINAL AGENT MESSAGE: {_final_message(session.main)}"
+    room = budget - sum(len(x) + 1 for x in head) - len(final) - 40
+    lines = _lines(session.main)
+    if _size(lines) <= room or _size(_shorten(lines)) <= room:
+        return {"digest": digest(session, row, budget), "parts": [], "opening": "", "closing": ""}
+    numbered = [f"[{i}] {x}" for i, x in enumerate(_shorten(lines), 1)]
+    total = len(numbered)
+    part_room = max(room, -(-sum(len(x) + 1 for x in numbered) // max_parts) + 200)
+    spans, start, used = [], 0, 0
+    for i, line in enumerate(numbered):
+        if used and used + len(line) + 1 > part_room:
+            spans.append((start, i))
+            start, used = i, 0
+        used += len(line) + 1
+    spans.append((start, total))
+    parts = []
+    for n, (a, b) in enumerate(spans, 1):
+        before = numbered[max(0, a - PART_OVERLAP):a]
+        parts.append("\n".join([
+            *head, "", f"TIMELINE PART {n} OF {len(spans)}: lines {a + 1}-{b} of {total}",
+            *(["(the last lines of the part before, for context only)", *before, "---"] if before else []),
+            *numbered[a:b], *(["", final] if b == total else [])]))
+    return {"digest": "\n".join([*head, "", "TIMELINE", *numbered, "", final]), "parts": parts,
+            "opening": "\n".join([*head, "", f"OPENING (lines 1-{min(EDGE_LINES, total)} of {total})",
+                                  *numbered[:EDGE_LINES]]),
+            "closing": "\n".join([f"CLOSING (lines {max(1, total - EDGE_LINES + 1)}-{total} of {total})",
+                                  *numbered[-EDGE_LINES:], "", final])}
 
 
 # --- the calibration sample ----------------------------------------------------

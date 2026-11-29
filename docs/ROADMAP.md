@@ -271,6 +271,28 @@ calls and cost and left out of the session KPIs.
   Session reviews section, and `reviews.html` shows each session's reasoning
   linked to its digest. It covers both developers' sessions, at the owner's
   request (2026-11-28); the calibration set stayed one developer's.
+- **Long sessions are read in parts:** about 15% of sessions were too long for
+  one digest and lost their middle, often where the struggles were. Such a
+  session is now read in parts of one digest each: a call per part writes
+  notes, with line numbers counted across the whole session, and a last call
+  judges it from the opening, the notes and the closing, with the same rubric.
+  `review --consistency` checks this path, with Opus answering the same long
+  sessions, against the two-model baseline.
+- **A long session's main struggle is not a reliable measure.** On 10 long
+  sessions Sonnet and Opus named the same main struggle 3 times in 10, both when
+  the middle was dropped and when it was read in parts (2026-11-28). Reading in
+  parts did help them see the same struggles: one model's main struggle was in
+  the other's list 7 times in 10, up from 4. So a long session now lists at most
+  its 3 costliest struggles, ranked by the clock time each took, and the
+  dashboard counts every struggle listed rather than the main one.
+- **Opus makes the final judgement of a long session.** With the cap the two
+  models agreed on the main struggle 6 times in 10, but on the outcome still
+  7 in 10. Opus kept the same outcome on all 10 sessions read whole or in parts
+  while Sonnet changed 2, so Sonnet writes the part notes and Opus judges.
+  Judging from Sonnet's notes, Opus kept the outcome it gave the whole digest
+  9 times in 10. The consistency check of long sessions has Opus write the
+  notes too, so it measures how much the verdict depends on the notes. (A check
+  with Sonnet as the judge only measured Sonnet again: 6 in 10.)
 - Weekly synthesis runs on Opus 5.5 (or Fable 5.2) over DuckDB aggregates. It
   produces:
   - a report;

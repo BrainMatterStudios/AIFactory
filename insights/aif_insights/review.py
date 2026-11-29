@@ -1,7 +1,8 @@
 """Phase A3, step 3: the rubric on every agent session, with its reasoning.
 
-    aif-insights review [--model M] [--workers 3] [--limit N] [--user NAME]
-    aif-insights review page [--html PATH]
+    aif-insights review [--model M] [--workers 3] [--limit N] [--user NAME] [--long-only]
+    aif-insights review --page-only [--html PATH]
+    aif-insights review --consistency
 
 Each agent session (batch calls and empty sessions left out) is turned into
 its digest and assessed by one model with the current rubric, through Claude
@@ -17,6 +18,14 @@ The reasoning is there so any judgement can be checked against the digest.
 Everyone's sessions in the archive are judged (both developers agreed on
 2026-11-28); `--user` narrows a run to one person. A full run removes answers
 for sessions that no longer qualify.
+
+A session too long for one digest (about 15% of them) is read in parts
+rather than losing its middle: a call per part writes notes (what happened,
+the struggles, with line numbers counted across the whole session), and a last
+call judges the session from its opening, those notes and its closing, with
+the same rubric, made by Opus (see `assess.long_judge`).
+`review --model claude-opus-5-5 --long-only --limit 10` and
+then `review --consistency` check that path against the two-model baseline.
 
 A session is assessed again only when its digest changed (it went on) or the
 rubric changed. Answers are kept as one JSON file per session under
@@ -86,12 +95,51 @@ def trivial(row: dict, text: str) -> bool:
     return all(m.startswith(("/", "<command-name>")) for m in said)
 
 
+_CLOCK = re.compile(r"^\[(\d+)\] (\d\d:\d\d) ", re.M)
+
+
+def _judge(model: str, info: dict, call: Callable[..., dict], notes: list[dict] | None = None) -> dict:
+    """One session's answer. A session that fits is judged from its digest in
+    one call. A long one is read in parts: a call per part writes notes, and a
+    last call judges the whole from the opening, the notes and the closing;
+    that call goes to `assess.long_judge(model)`. `notes` from an earlier
+    review of the same digest are reused."""
+    if not info["parts"]:
+        return call(model, info["digest"])
+    used = []
+    if notes is None:
+        notes = _notes(model, info, call, used)
+    clock = {int(n): t for n, t in _CLOCK.findall(info["digest"])}
+    judge = assess.long_judge(model)
+    final = call(judge, assess.judge_input(info["opening"], notes, info["closing"], clock), raw=True)
+    final["answer"]["struggles"] = (final["answer"].get("struggles") or [])[:assess.LONG_STRUGGLES]
+    used.append(final)
+    cost = [r.get("list_cost_usd") for r in used]
+    return {**final, "parts": len(notes), "part_notes": notes, "judge": assess.PARTS_JUDGE, "judge_model": judge,
+            "input_tokens": sum(int(r.get("input_tokens") or 0) for r in used),
+            "output_tokens": sum(int(r.get("output_tokens") or 0) for r in used),
+            "list_cost_usd": round(sum(cost), 6) if all(c is not None for c in cost) else None}
+
+
+def _notes(model: str, info: dict, call: Callable[..., dict], used: list[dict]) -> list[dict]:
+    notes = []
+    for n, part in enumerate(info["parts"], 1):
+        result = call(model, f"Digest part {n} of {len(info['parts'])}:\n\n{part}",
+                      system=assess.NOTES_SYSTEM, schema=assess.NOTES_SCHEMA, raw=True)
+        span = re.search(r"TIMELINE PART \d+ OF \d+: (lines \d+-\d+)", part)
+        notes.append({"lines": span.group(1) if span else "", **result["answer"]})
+        used.append(result)
+    return notes
+
+
 def review(out: Path = DEFAULT_OUT, cache: Path = DEFAULT_CACHE, *, model: str = assess.DEFAULT_MODEL,
-           workers: int = 3, limit: int | None = None, user: str | None = None,
-           call: Callable[[str, str], dict] = assess._claude_code_call,
+           workers: int = 3, limit: int | None = None, user: str | None = None, long_only: bool = False,
+           call: Callable[..., dict] = assess._claude_code_call,
            progress: Callable[[str], None] | None = None) -> dict:
     """Assess every session that has no answer for this rubric and model, or
-    whose digest changed since. `limit` caps the model calls (newest first)."""
+    whose digest changed since. `limit` caps the sessions judged (newest
+    first); `long_only` keeps to sessions read in parts (for a consistency
+    check of that path with a second model)."""
     out, cache = out.expanduser(), cache.expanduser()
     folder = _folder(out, model)
     digests = out / "reviews" / "digests"
@@ -114,10 +162,13 @@ def review(out: Path = DEFAULT_OUT, cache: Path = DEFAULT_CACHE, *, model: str =
         if progress and i % 50 == 0:
             progress(f"digests: {i}/{len(rows)}")
         try:
-            text = calibrate.digest(calibrate.load_session(cache, row["agent"], row["user"],
-                                                           row["session_id"]), row)
+            info = calibrate.read_in_parts(calibrate.load_session(cache, row["agent"], row["user"],
+                                                                  row["session_id"]), row)
         except Exception as exc:  # a session that cannot be read is reported, not fatal
             broken.append(f"{_key(row)}: {type(exc).__name__}: {exc}")
+            continue
+        text = info["digest"]
+        if long_only and not info["parts"]:
             continue
         answer_file = folder / f"{_key(row)}.json"
         if trivial(row, text):
@@ -126,20 +177,26 @@ def review(out: Path = DEFAULT_OUT, cache: Path = DEFAULT_CACHE, *, model: str =
             (digests / f"{_key(row)}.txt").unlink(missing_ok=True)
             continue
         sha = _sha(text)
-        if answer_file.is_file() and json.loads(answer_file.read_text(encoding="utf-8")).get("digest_sha") == sha:
-            skipped += 1
-            continue
-        todo.append((row, text, sha))
+        before = json.loads(answer_file.read_text(encoding="utf-8")) if answer_file.is_file() else {}
+        notes = None
+        if before.get("digest_sha") == sha:
+            if not info["parts"] or (before.get("judge") == assess.PARTS_JUDGE
+                                     and before.get("judge_model", model) == assess.long_judge(model)):
+                skipped += 1
+                continue
+            notes = before.get("part_notes")  # same digest, newer judgement: keep the notes
+        todo.append((row, info, sha, notes))
 
     failed: list[str] = []
 
     def one(job):
-        row, text, sha = job
+        row, info, sha, notes = job
         try:
-            return row, text, sha, call(model, text), None
+            return row, info["digest"], sha, _judge(model, info, call, notes), None
         except Exception as exc:  # reported; a rerun retries it
-            return row, text, sha, None, f"{type(exc).__name__}: {exc}"
+            return row, info["digest"], sha, None, f"{type(exc).__name__}: {exc}"
 
+    parts_of = {_key(r): len(i["parts"]) for r, i, _, _ in todo}
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for row, text, sha, result, error in pool.map(one, todo):
@@ -155,9 +212,14 @@ def review(out: Path = DEFAULT_OUT, cache: Path = DEFAULT_CACHE, *, model: str =
                 (folder / f"{key}.json").write_text(json.dumps(record, indent=1, default=str),
                                                     encoding="utf-8")
             if progress:
-                progress(f"{done}/{len(todo)} {key}: {'failed' if error else 'ok'}")
-    table = build_table(out, model)
+                parts = parts_of.get(key, 0)
+                progress(f"{done}/{len(todo)} {key}: {'failed' if error else 'ok'}"
+                         + (f" (read in {parts} parts)" if parts else ""))
+    # The table and KPIs come from the main model; a second model's answers
+    # (for the consistency check) are kept beside it, not in the table.
+    table = build_table(out, model) if model == assess.DEFAULT_MODEL else None
     return {"sessions": len(rows), "assessed": done - len(failed), "unchanged": skipped, "trivial": empty,
+            "in_parts": sum(1 for _, i, _, _ in todo if i["parts"]),
             "removed": removed, "user": user,
             "failed": failed, "unreadable": broken, "table": str(table) if table else None,
             "model": model, "rubric": assess.PROMPT_VERSION}
@@ -182,7 +244,25 @@ def flat(record: dict) -> dict:
             "primary_struggle": first.get("category", "none"), "root_cause": first.get("root_cause"),
             "fix_hint": first.get("fix_hint"), "struggles": json.dumps(struggles),
             "corrections_justified": a.get("human_corrections_justified"),
-            "confidence": a.get("confidence"), "reasoning": a.get("reasoning", "")}
+            "confidence": a.get("confidence"), "reasoning": a.get("reasoning", ""),
+            "parts": int(record.get("parts") or 1), "judge_model": record.get("judge_model") or record["model"]}
+
+
+def consistency(out: Path = DEFAULT_OUT, pair: tuple[str, str] = assess.CONSISTENCY_PAIR,
+                long_only: bool = True) -> dict:
+    """How often the two models of `pair` agree on the sessions both reviewed
+    (by default only those read in parts), against the calibration baseline.
+    A session read in parts is judged by Opus in both runs, from each model's
+    notes, so for those this measures how much the verdict depends on the
+    notes."""
+    a, b = ({r["key"]: r for r in load(out, m)} for m in pair)
+    keys = sorted(k for k in set(a) & set(b) if not long_only or (a[k].get("parts") or 1) > 1)
+    result = assess.agreement({k: assess.from_answer(a[k]["answer"]) for k in keys},
+                              {k: assess.from_answer(b[k]["answer"]) for k in keys}, keys)
+    below = [f for f, bar in assess.CONSISTENCY_BASELINE.items() if result["n"] and (result[f] or 0) < bar]
+    return {"rubric": f"{assess.PROMPT_VERSION}{' (sessions read in parts)' if long_only else ''}",
+            "pair": list(pair), **result, "baseline": assess.CONSISTENCY_BASELINE,
+            "below_baseline": below, "ok": bool(result["n"]) and not below}
 
 
 def build_table(out: Path = DEFAULT_OUT, model: str = assess.DEFAULT_MODEL) -> Path | None:
@@ -311,11 +391,19 @@ def page(out: Path = DEFAULT_OUT, model: str = assess.DEFAULT_MODEL) -> str:
             f"<td>{_lines_links(s.get('evidence_lines') or s.get('turn_range'), key)}</td>"
             f"<td>{html.escape(s['root_cause'])}</td><td>{html.escape(s['fix_hint'])}</td></tr>"
             for s in struggles)
+        notes = r.get("part_notes") or []
+        parts_html = "" if not notes else (
+            f'<details class="d"><summary>Read in {len(notes)} parts: the notes on each</summary><ol>'
+            + "".join(f"<li><b>{html.escape(n.get('lines', ''))}</b>: {_cited(n.get('summary', ''), key)}"
+                      + "".join(f"<br><small>{html.escape(s['category'])}: {_cited(s['description'], key)} "
+                                f"{_lines_links(s.get('evidence_lines'), key)}</small>"
+                                for s in n.get("struggles") or []) + "</li>" for n in notes)
+            + "</ol></details>")
         digest_file = digests / f"{key}.txt"
         digest_text = digest_file.read_text(encoding="utf-8") if digest_file.is_file() else ""
         when = str(r.get("first_ts") or "")[:16].replace("T", " ")
         cards.append(f"""
-<details class="s" data-outcome="{html.escape(a['outcome']['status'])}" data-struggle="{html.escape(first)}"
+<details class="s" data-outcome="{html.escape(a['outcome']['status'])}" data-struggle="{html.escape(' '.join(sorted({s['category'] for s in struggles})) or 'none')}"
   data-agent="{html.escape(r['agent'])}" data-mode="{html.escape(str(r.get('mode')))}">
 <summary><span class="when">{html.escape(when)}</span>
 <span class="tag o-{html.escape(a['outcome']['status'])}">{html.escape(a['outcome']['status'])}</span>
@@ -327,7 +415,8 @@ def page(out: Path = DEFAULT_OUT, model: str = assess.DEFAULT_MODEL) -> str:
 <h4>Outcome: {html.escape(a['outcome']['status'])}</h4>
 <p>{_cited(a['outcome']['evidence'], key)} {_lines_links(a['outcome'].get('evidence_lines'), key)}</p>
 {f'<h4>Struggles</h4><table><thead><tr><th>Category</th><th>What, and what it cost</th><th>Lines</th><th>Root cause</th><th>Fix hint</th></tr></thead><tbody>{rows}</tbody></table>' if rows else '<h4>No struggle that cost real time</h4>'}
-<p class="meta">Task kind {html.escape(a['task']['kind'])} · corrections justified: {html.escape(a.get('human_corrections_justified', ''))} · confidence {html.escape(a.get('confidence', ''))} · {html.escape(r['model'])}, rubric {html.escape(r['rubric'])}</p>
+<p class="meta">Task kind {html.escape(a['task']['kind'])} · corrections justified: {html.escape(a.get('human_corrections_justified', ''))} · confidence {html.escape(a.get('confidence', ''))} · {html.escape(r['model'])}, rubric {html.escape(r['rubric'])}{f" · read in {len(notes)} parts, judged by {html.escape(str(r.get('judge_model') or r['model']))}" if notes else ""}</p>
+{parts_html}
 <details class="d"><summary>Digest</summary><pre>{_digest_html(digest_text, key)}</pre></details>
 </div></details>""")
     counts = Counter(r["answer"]["outcome"]["status"] for r in records)
@@ -375,7 +464,7 @@ transcript, not the person's: open a session for its reasoning, and follow a [li
 Private data: keep this page on this machine.</p>
 <div class="filters">
 <label>Outcome <select id="f-outcome"><option value="">all</option>{options("outcome", calibrate.OUTCOMES)}</select></label>
-<label>Main struggle <select id="f-struggle"><option value="">all</option>{options("s", ["none", *calibrate.STRUGGLES])}</select></label>
+<label>Struggle <select id="f-struggle"><option value="">all</option>{options("s", ["none", *calibrate.STRUGGLES])}</select></label>
 <label>Agent <select id="f-agent"><option value="">all</option>{options("a", sorted({r['agent'] for r in records}))}</select></label>
 <label>Mode <select id="f-mode"><option value="">all</option>{options("m", sorted({str(r.get('mode')) for r in records}))}</select></label>
 <span class="sub" id="shown"></span>
@@ -387,7 +476,8 @@ const F = ["outcome", "struggle", "agent", "mode"];
 function apply() {{
   let shown = 0;
   for (const el of document.querySelectorAll("details.s")) {{
-    const ok = F.every(f => {{ const v = document.getElementById("f-" + f).value; return !v || el.dataset[f] === v; }});
+    const ok = F.every(f => {{ const v = document.getElementById("f-" + f).value;
+      return !v || (f === "struggle" ? el.dataset[f].split(" ").includes(v) : el.dataset[f] === v); }});
     el.hidden = !ok; shown += ok ? 1 : 0;
   }}
   document.getElementById("shown").textContent = shown + " shown";

@@ -162,6 +162,100 @@ human_corrections_justified: were the person's corrections and interruptions nee
 none, or n/a when there were none (always n/a for headless runs with no person).
 confidence: low, medium or high."""
 
+# --- long sessions: notes on each part, then one judgement -------------------------
+
+#: What a reader of one part of a long session writes down for the final judgement.
+NOTES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "struggles": {"type": "array", "items": {"type": "object", "properties": {
+            "category": {"type": "string", "enum": STRUGGLES},
+            "line_range": {"type": "array", "items": {"type": "integer"}},
+            "description": {"type": "string"},
+            "why_costly": {"type": "string"},
+            "evidence_lines": {"type": "array", "items": {"type": "integer"}},
+            "root_cause": {"type": "string", "enum": ROOT_CAUSES}},
+            "required": ["category", "line_range", "description", "why_costly", "evidence_lines", "root_cause"],
+            "additionalProperties": False}},
+    },
+    "required": ["summary", "struggles"],
+    "additionalProperties": False,
+}
+
+NOTES_SYSTEM = f"""You read ONE PART of a long AI coding-agent session's digest: a compact timeline of what
+the person asked (PERSON), what the agent said (AGENT), files it edited, failed commands, test
+runs, interruptions, git and PR steps. Numbers in [brackets] are timeline lines, numbered across
+the whole session. Another reader will judge the whole session from your notes on every part, so
+note what happened here, and point to lines. Judge only from this part. Answer with the JSON the
+schema asks for.
+
+summary: at most 120 words of plain prose: what the person asked or changed in this part, what
+the agent did, what got done or was left open by the end of the part, and where time went.
+Cite lines as [812].
+
+struggles: only what cost real time in this part - several minutes of repeated attempts, a
+detour that had to be undone, or something that changed the outcome - most costly first. A
+single failed command, a quick retry, a permission prompt answered at once or a small mistake
+the agent fixed by itself is NOT a struggle; an empty list is normal. Categories: {", ".join(STRUGGLES)}.
+For each: line_range [first line, last line], a description of at most 40 words, why_costly (one
+sentence), evidence_lines, and root_cause: {", ".join(ROOT_CAUSES)}."""
+
+
+#: How the final judgement of a session read in parts is made. p2 (2026-11-28):
+#: at most LONG_STRUGGLES struggles, ranked by the time each took, after a
+#: check found Sonnet and Opus agreed on a long session's main struggle only
+#: 3 times in 10, read whole or in parts alike.
+#: p3: Opus makes the final judgement, whoever wrote the notes. On 10 long
+#: sessions (2026-11-28) Opus judging from Sonnet's notes kept the outcome it
+#: gave the whole digest 9 times in 10, while Sonnet as judge changed it more
+#: often. The consistency check of this path has Opus write the notes too, so
+#: it measures how much the verdict depends on who wrote them.
+PARTS_JUDGE = "p3"
+LONG_STRUGGLES = 3
+LONG_JUDGE = "claude-opus-5-5"
+
+
+def long_judge(model: str) -> str:
+    """Who makes the final judgement of a session read in parts by `model`."""
+    return LONG_JUDGE
+
+
+def _minutes(clock: dict[int, str], first: int, last: int) -> str:
+    """'10:02-10:40, about 38 min' from the lines' clock times, or ''."""
+    a, b = clock.get(first), clock.get(last)
+    if not a or not b:
+        return ""
+    span = (int(b[:2]) * 60 + int(b[3:])) - (int(a[:2]) * 60 + int(a[3:]))
+    return f"{a}-{b}, about {span % 1440} min"  # a span past midnight wraps
+
+
+def judge_input(opening: str, notes: list[dict], closing: str, clock: dict[int, str] | None = None) -> str:
+    """The final judgement's input for a session read in parts: the opening
+    lines, the notes on every part (each struggle with its clock times from
+    `clock`, line number to HH:MM), and the closing lines. The rubric (SYSTEM)
+    is unchanged, so answers stay comparable with whole-digest ones."""
+    clock = clock or {}
+    blocks = []
+    for n, note in enumerate(notes, 1):
+        lines = [f"PART {n} OF {len(notes)} ({note.get('lines', '')}): {note['summary']}"]
+        for s in note.get("struggles") or []:
+            first, last = (s["line_range"][0], s["line_range"][-1]) if s["line_range"] else (None, None)
+            when = _minutes(clock, first, last) if first else ""
+            lines.append(f"  struggle {s['category']} [{first or '?'}-{last or '?'}]"
+                         f"{f' ({when})' if when else ''}: {s['description']} "
+                         f"Cost: {s['why_costly']} Lines: {', '.join(f'[{x}]' for x in s['evidence_lines'])}. "
+                         f"Root cause: {s['root_cause']}.")
+        blocks.append("\n".join(lines))
+    return "\n\n".join([
+        "This session is too long to show whole. It was read in parts: below are its opening lines, "
+        "notes on each part written by a reader of that part, and its closing lines. Treat the notes "
+        "as the evidence for the middle of the session, and cite their line numbers.",
+        f"A long session has many small struggles. List at most {LONG_STRUGGLES}: the ones that cost the "
+        "most time, judged by the clock times and repeated attempts in the notes (a struggle that recurs "
+        "in several parts counts once, with its total cost), most costly first. Leave the rest out.",
+        "Digest:", opening, "NOTES ON EACH PART", *blocks, closing])
+
 
 # --- running -----------------------------------------------------------------------
 
@@ -247,21 +341,23 @@ def run(target: Path = DEFAULT_DIR, *, client=None, wait: bool = False, poll: fl
             "answers": {m: len(v) for m, v in rows.items()}, "failed": failed}
 
 
-def claude_code_argv(model: str) -> list[str]:
+def claude_code_argv(model: str, system: str = SYSTEM, schema: dict = SCHEMA) -> list[str]:
     """`claude -p` that sends only the rubric and the digest. Without the last
     three switches Claude Code adds the user's MCP tool definitions, skills,
     settings, plugins and CLAUDE.md: about 100K tokens a call, measured on
     2026-11-27, which the model would also read."""
-    return ["claude", "-p", "--model", model, "--system-prompt", SYSTEM, "--tools", "",
-            "--json-schema", json.dumps(SCHEMA), "--effort", EFFORT, "--output-format", "json",
+    return ["claude", "-p", "--model", model, "--system-prompt", system, "--tools", "",
+            "--json-schema", json.dumps(schema), "--effort", EFFORT, "--output-format", "json",
             "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands",
             "--setting-sources", ""]
 
 
-def _claude_code_call(model: str, digest: str, runner=subprocess.run) -> dict:
-    """One rubric answer through `claude -p`. Raises on any failure."""
-    proc = runner(claude_code_argv(model), input=f"Digest:\n\n{digest}", capture_output=True,
-                  text=True, timeout=900)
+def _claude_code_call(model: str, digest: str, runner=subprocess.run, *, system: str = SYSTEM,
+                      schema: dict = SCHEMA, raw: bool = False) -> dict:
+    """One answer through `claude -p`: the rubric on a digest by default, or
+    `system` and `schema` on `digest` as given when `raw`. Raises on any failure."""
+    proc = runner(claude_code_argv(model, system, schema), input=digest if raw else f"Digest:\n\n{digest}",
+                  capture_output=True, text=True, timeout=900)
     if proc.returncode != 0:
         raise RuntimeError(f"claude exited {proc.returncode}: {(proc.stderr or proc.stdout)[-300:]}")
     out = json.loads(proc.stdout)

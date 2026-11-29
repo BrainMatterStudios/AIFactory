@@ -29,7 +29,8 @@ def world(tmp_path, monkeypatch):
              f"[3] 10:02 TEST ok\nFINAL AGENT MESSAGE: done" for r in ROWS}
     monkeypatch.setattr(review, "candidates", lambda out, user=None: ROWS)
     monkeypatch.setattr(calibrate, "load_session", lambda cache, agent, user, sid: sid)
-    monkeypatch.setattr(calibrate, "digest", lambda session, row: texts[session])
+    monkeypatch.setattr(calibrate, "read_in_parts", lambda session, row: {
+        "digest": texts[session], "parts": [], "opening": "", "closing": ""})
     calls = []
 
     def call(model, digest):
@@ -161,3 +162,139 @@ def test_review_kpis_roll_shares_over_four_weeks(tmp_path):
     last = dict(zip(cols, got[-1], strict=True))
     assert last["reviewed"] == 1 and last["completed_rate"] == 0.5 and last["not_done_rate"] == 0.5
     assert dict(zip(cols, got[0], strict=True))["completed_rate"] == 1.0
+
+
+def _long(monkeypatch, texts, long_ids=("s1",)):
+    """Sessions in `long_ids` are read in two parts."""
+    def info(session, row):
+        if session not in long_ids:
+            return {"digest": texts[session], "parts": [], "opening": "", "closing": ""}
+        return {"digest": texts[session] + "\n[4] 10:03 AGENT: more", "opening": f"SESSION {session} opening",
+                "closing": "CLOSING [4]", "parts": [f"SESSION {session}\nTIMELINE PART 1 OF 2: lines 1-2 of 4",
+                                                   f"SESSION {session}\nTIMELINE PART 2 OF 2: lines 3-4 of 4"]}
+    monkeypatch.setattr(calibrate, "read_in_parts", info)
+
+
+def _fake(calls):
+    def call(model, text, **kw):
+        calls.append((text.splitlines()[0], kw.get("schema") is assess.NOTES_SCHEMA, kw.get("raw", False)))
+        if kw.get("schema") is assess.NOTES_SCHEMA:
+            return {"answer": {"summary": f"part notes {len(calls)} [3]", "struggles": [
+                {"category": "flaky_ci", "line_range": [3, 4], "description": "CI kept failing",
+                 "why_costly": "six reruns", "evidence_lines": [3], "root_cause": "external"}]},
+                "input_tokens": 10, "output_tokens": 2, "list_cost_usd": 0.01}
+        return {"answer": _answer("partial", (("flaky_ci", "external"),)), "stop_reason": "end_turn",
+                "input_tokens": 5, "output_tokens": 1, "list_cost_usd": 0.02, "via": "claude-code"}
+    return call
+
+
+def test_a_long_session_gets_notes_per_part_then_one_judgement(world, monkeypatch):
+    out, texts, _, _ = world
+    _long(monkeypatch, texts)
+    calls = []
+    result = review.review(out, out, call=_fake(calls), workers=1)
+    assert result["assessed"] == 3 and result["in_parts"] == 1
+    long_calls = [c for c in calls if "s1" in c[0] or c[0].startswith(("Digest part", "This session"))]
+    assert [c[1] for c in long_calls] == [True, True, False]  # two notes, then the rubric
+    assert long_calls[0][0] == "Digest part 1 of 2:" and long_calls[2][0].startswith("This session is too long")
+    record = json.loads((review._folder(out, assess.DEFAULT_MODEL) / "codex-s1.json").read_text())
+    assert record["parts"] == 2 and [n["lines"] for n in record["part_notes"]] == ["lines 1-2", "lines 3-4"]
+    assert record["input_tokens"] == 25 and record["list_cost_usd"] == 0.04
+    digest = (out / "reviews" / "digests" / "codex-s1.txt").read_text()
+    assert digest.endswith("[4] 10:03 AGENT: more")  # the whole timeline is kept for the page
+    html_page = review.page(out)
+    assert "Read in 2 parts" in html_page and 'href="#codex-s1-L3"' in html_page
+    assert review.review(out, out, call=_fake(calls))["unchanged"] == 3
+
+
+def test_judge_input_carries_the_notes_and_their_lines():
+    text = assess.judge_input("OPENING [1]", [{"lines": "lines 1-9", "summary": "set up [2]", "struggles": [
+        {"category": "test_loop", "line_range": [4, 8], "description": "same test failed",
+         "why_costly": "five reruns", "evidence_lines": [4, 8], "root_cause": "tooling"}]}], "CLOSING [9]")
+    assert "PART 1 OF 1 (lines 1-9): set up [2]" in text
+    assert "struggle test_loop [4-8]" in text and "Lines: [4], [8]" in text
+    assert text.index("OPENING") < text.index("NOTES ON EACH PART") < text.index("CLOSING")
+
+
+def test_a_second_model_on_long_sessions_feeds_the_consistency_check_not_the_table(world, monkeypatch):
+    out, texts, _, _ = world
+    _long(monkeypatch, texts, long_ids=("s1", "s2"))
+    review.review(out, out, call=_fake([]))
+    table = (out / "reviews.parquet").stat().st_mtime_ns
+    calls = []
+    other = assess.CONSISTENCY_PAIR[1]
+    result = review.review(out, out, model=other, long_only=True, call=_fake(calls))
+    assert result["assessed"] == 2 and result["table"] is None
+    assert (out / "reviews.parquet").stat().st_mtime_ns == table
+    c = review.consistency(out)
+    assert c["n"] == 2 and c["outcome"] == 1.0 and c["ok"]
+    assert review.consistency(out, long_only=False)["n"] == 2  # the short session has no second answer
+
+
+def test_a_long_session_keeps_its_three_costliest_struggles(world, monkeypatch):
+    out, texts, _, _ = world
+    _long(monkeypatch, texts)
+    many = _fake([])
+
+    def call(model, text, **kw):
+        result = many(model, text, **kw)
+        if kw.get("schema") is not assess.NOTES_SCHEMA and text.startswith("This session"):
+            result["answer"] = _answer("completed", [(c, "tooling") for c in
+                                                     ("test_loop", "flaky_ci", "env_setup", "other", "tool_misuse")])
+        return result
+    review.review(out, out, call=call)
+    record = json.loads((review._folder(out, assess.DEFAULT_MODEL) / "codex-s1.json").read_text())
+    assert [s["category"] for s in record["answer"]["struggles"]] == ["test_loop", "flaky_ci", "env_setup"]
+    assert record["judge"] == assess.PARTS_JUDGE
+    short = json.loads((review._folder(out, assess.DEFAULT_MODEL) / "codex-s0.json").read_text())
+    assert "judge" not in short  # a session judged whole is not capped
+
+
+def test_a_newer_judgement_reuses_the_part_notes(world, monkeypatch):
+    out, texts, _, _ = world
+    _long(monkeypatch, texts)
+    review.review(out, out, call=_fake([]))
+    path = review._folder(out, assess.DEFAULT_MODEL) / "codex-s1.json"
+    record = json.loads(path.read_text())
+    record["judge"] = "p1"
+    path.write_text(json.dumps(record))
+    calls = []
+    result = review.review(out, out, call=_fake(calls))
+    assert result["assessed"] == 1 and result["unchanged"] == 2
+    assert [c[1] for c in calls] == [False]  # no notes call, only the judgement
+    assert json.loads(path.read_text())["part_notes"] == record["part_notes"]
+
+
+def test_struggles_in_the_notes_carry_their_clock_times():
+    note = {"lines": "lines 1-9", "summary": "s", "struggles": [
+        {"category": "flaky_ci", "line_range": [4, 8], "description": "d", "why_costly": "w",
+         "evidence_lines": [4], "root_cause": "external"}]}
+    text = assess.judge_input("O", [note], "C", {4: "10:02", 8: "10:40"})
+    assert "struggle flaky_ci [4-8] (10:02-10:40, about 38 min)" in text
+    assert "about 30 min" in assess.judge_input("O", [note], "C", {4: "23:50", 8: "00:20"})
+    assert f"at most {assess.LONG_STRUGGLES}" in text
+
+
+def test_the_struggle_filter_matches_any_struggle_a_session_lists(world):
+    out, _, _, call = world
+    review.review(out, out, call=call)
+    assert 'data-struggle="test_loop"' in review.page(out) and 'data-struggle="none"' in review.page(out)
+
+
+def test_opus_makes_the_final_judgement_of_a_long_session(world, monkeypatch):
+    out, texts, _, _ = world
+    _long(monkeypatch, texts)
+    seen, fake = [], _fake([])
+
+    def call(model, text, **kw):
+        seen.append((model, "notes" if kw.get("schema") is assess.NOTES_SCHEMA else
+                     "judge" if text.startswith("This session") else "whole"))
+        return fake(model, text, **kw)
+    sonnet, opus = assess.CONSISTENCY_PAIR
+    review.review(out, out, call=call, workers=1)
+    assert sorted(set(seen)) == [(opus, "judge"), (sonnet, "notes"), (sonnet, "whole")]
+    record = json.loads((review._folder(out, sonnet) / "codex-s1.json").read_text())
+    assert record["judge_model"] == opus and record["model"] == sonnet
+    seen.clear()
+    review.review(out, out, model=opus, long_only=True, call=call)
+    assert sorted(set(seen)) == [(opus, "judge"), (opus, "notes")]  # the check run varies the notes only

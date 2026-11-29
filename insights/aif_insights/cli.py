@@ -253,21 +253,32 @@ def cmd_dashboard(args) -> int:
 
 def cmd_review(args) -> int:
     from aif_insights import review
+    from aif_insights.assess import DEFAULT_MODEL
 
+    if args.consistency:
+        from aif_insights import assess
+
+        print(assess.format_consistency(review.consistency(Path(args.out))))
+        return 0
     if not args.page_only:
         user = args.user
         result = review.review(Path(args.out), Path(args.cache), model=args.model, workers=args.workers,
-                               limit=args.limit, user=user, progress=lambda m: print(m, flush=True))
+                               limit=args.limit, user=user, long_only=args.long_only,
+                               progress=lambda m: print(m, flush=True))
         print(f"sessions of {result['user'] or 'everyone'}"
               + (f"; removed {result['removed']} reviews outside that" if result["removed"] else ""))
         print(f"{result['sessions']} agent sessions: {result['assessed']} assessed now, "
               f"{result['unchanged']} unchanged since their last review, "
-              f"{result['trivial']} with nothing to judge "
+              f"{result['trivial']} with nothing to judge; {result['in_parts']} read in parts "
               f"({result['model']}, rubric {result['rubric']})")
         for line in result["failed"]:
             print(f"  failed: {line}")
         for line in result["unreadable"]:
             print(f"  unreadable: {line}")
+        if args.model != DEFAULT_MODEL:
+            print(f"{args.model}'s answers are kept for `review --consistency`; the table and page "
+                  f"show {DEFAULT_MODEL}")
+            return 0
     else:
         review.build_table(Path(args.out), args.model)
     path = review.write_page(Path(args.out), Path(args.html) if args.html else None, args.model)
@@ -327,7 +338,11 @@ def build_parser() -> argparse.ArgumentParser:
     rv = sub.add_parser("review", help="judge each agent session with the rubric, and write its page")
     rv.add_argument("--model", default=DEFAULT_MODEL)
     rv.add_argument("--workers", type=int, default=3, help="parallel calls through Claude Code")
-    rv.add_argument("--limit", type=int, default=None, help="at most this many model calls (newest first)")
+    rv.add_argument("--limit", type=int, default=None, help="judge at most this many sessions (newest first)")
+    rv.add_argument("--long-only", action="store_true",
+                    help="only sessions too long for one digest, which are read in parts")
+    rv.add_argument("--consistency", action="store_true",
+                    help="compare Sonnet and Opus on the long sessions both reviewed, and stop")
     rv.add_argument("--user", default=None, help="only this person's sessions (default: everyone's)")
     rv.add_argument("--page-only", action="store_true", help="only rebuild the table and the page")
     rv.add_argument("--out", default=str(DEFAULT_OUT))

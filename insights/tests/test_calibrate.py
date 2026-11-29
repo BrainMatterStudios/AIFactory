@@ -323,3 +323,33 @@ def test_a_later_round_draws_fresh_sessions_into_the_set_and_labels_add_up(tmp_p
     assert calibrate.store_labels(export(2, check["sessions"]), tmp_path)["problems"] == []
     stored = json.loads((tmp_path / "labels-v0.json").read_text())["labels"]
     assert set(stored) == {f"{CODEX}-old", *check["sessions"]}
+
+
+# --- long sessions, read in parts ---------------------------------------------------
+
+def test_a_session_that_fits_is_one_digest_exactly_as_before():
+    info = calibrate.read_in_parts(_session())
+    assert info["parts"] == [] and info["digest"] == digest(_session())
+
+
+def test_a_long_session_is_read_in_parts_with_every_line_kept_and_numbered_once():
+    info = calibrate.read_in_parts(_session(), budget=1200)
+    parts = info["parts"]
+    assert len(parts) == 2
+    assert "omitted" not in info["digest"]
+    assert [f"[{n}]" for n in range(1, 12)] == [x.split(" ", 1)[0] for x in info["digest"].splitlines()
+                                                if x.startswith("[")]
+    own = []  # each part's own lines, the context lines from the part before left out
+    for text in parts:
+        body = text.split("---\n", 1)[-1] if "for context only" in text else text
+        own += [x.split(" ", 1)[0] for x in body.splitlines() if x.startswith("[")]
+    assert own == [f"[{n}]" for n in range(1, 12)]
+    assert "TIMELINE PART 1 OF 2: lines 1-" in parts[0] and "of 11" in parts[0]
+    assert "for context only" in parts[1] and parts[1].startswith("SESSION claude-code")
+    assert "FINAL AGENT MESSAGE" not in parts[0] and "FINAL AGENT MESSAGE" in parts[1]
+    assert info["opening"].startswith("SESSION") and "[1] " in info["opening"]
+    assert info["closing"].rstrip().endswith("the tests pass.") and "[11] " in info["closing"]
+
+
+def test_parts_grow_rather_than_pass_the_cap():
+    assert len(calibrate.read_in_parts(_session(), budget=500, max_parts=2)["parts"]) <= 2

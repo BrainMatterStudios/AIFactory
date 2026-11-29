@@ -222,9 +222,9 @@ aif-insights calibrate labels ~/Downloads/check-v0.json         # check and stor
 A **digest** is a compact, deterministic timeline of one session: what the
 person asked, what the agent said, which files it read and edited, failed
 commands, test runs and their results, interruptions, git and PR steps, and how
-it ended. It is capped at about 12K tokens; a longer session keeps its start
-and end and drops the middle. People and the model judge the same digest,
-never the raw transcript.
+it ended. It is capped at about 12K tokens; for the calibration set a longer session
+keeps its start and end and drops the middle (reviews read it in parts instead,
+see below). People and the model judge the same digest, never the raw transcript.
 
 The sample spreads 30 agent sessions over agent and mode with a fixed seed.
 Batch calls, empty sessions and sessions missing their main thread are left
@@ -281,9 +281,13 @@ older one.
 
 ```bash
 aif-insights review                 # judge every agent session not yet judged, then write reviews.html
-aif-insights review --limit 20      # at most 20 model calls, newest sessions first
+aif-insights review --limit 20      # at most 20 sessions, newest first
 aif-insights review --page-only     # rebuild reviews.parquet and the page from stored answers
 aif-insights calibrate consistency  # after a rubric change: do Sonnet and Opus still agree?
+
+# do the two models agree on the sessions read in parts?
+aif-insights review --model claude-opus-5-5 --long-only --limit 10
+aif-insights review --consistency
 ```
 
 Each agent session is turned into its digest and judged by Sonnet 5.5 with the
@@ -296,6 +300,17 @@ The answer gives the task, the outcome, the struggles that cost real time
 (category, root cause and a fix hint), and the reasoning behind each, citing
 timeline lines. A session is judged again only when its digest changed (it
 went on) or the rubric changed.
+
+A session too long for one digest is read in parts instead of losing its
+middle. Each part is about one digest long and repeats the last few lines of
+the part before. A call per part writes notes: what happened, and the
+struggles with their line numbers, counted across the whole session. A last
+call judges the session from its opening, those notes and its closing, with
+the same rubric. Sonnet writes the notes and Opus makes that last call. It lists at most 3 struggles, the ones that took the most
+time by the clock times in the notes. So a long session costs one call per
+part plus one; when only the judgement changes, the stored notes are reused. The page
+says how many parts a session was read in, shows the notes, and keeps the whole
+timeline, so every `[line]` still links.
 
 Answers are stored one file per session under
 `derived/reviews/rubric=<version>/<model>/`, beside the digests they judged.
