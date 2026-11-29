@@ -195,6 +195,7 @@ SELECT strftime(date_trunc('week', first_ts::TIMESTAMPTZ), '%Y-%m-%d') AS week,
        round(avg(abandoned::INT), 2) AS abandoned_rate,
        round(sum(tool_errors) / nullif(sum(tool_calls), 0), 3) AS tool_error_rate,
        round(avg((test_loops > 0)::INT), 3) AS test_loop_rate,
+       round(sum(wait_min) / nullif(sum(active_min), 0), 2) AS wait_per_active_hour,
        round(sum(cost_usd), 2) AS cost_usd
 FROM read_parquet('{path}/*/*.parquet', hive_partitioning = true)
 WHERE first_ts IS NOT NULL AND kind = 'agent'
@@ -228,9 +229,10 @@ def kpis(out: Path = DEFAULT_OUT, weeks: int = 4, sql: str = KPI_SQL) -> tuple[l
     try:
         cur = con.execute(sql.format(path=path, weeks=int(weeks) - 1))
     except duckdb.BinderException as exc:
-        if "kind" in str(exc):
-            raise FileNotFoundError(f"the session table at {path} predates session kinds: "
-                                    "rerun `aif-insights extract`") from exc
+        for column, what in (("kind", "session kinds"), ("wait_min", "wait times")):
+            if column in str(exc):
+                raise FileNotFoundError(f"the session table at {path} predates {what}: "
+                                        "rerun `aif-insights extract`") from exc
         raise
     columns = [d[0] for d in cur.description]
     return columns, cur.fetchall()

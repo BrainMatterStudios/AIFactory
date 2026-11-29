@@ -24,6 +24,13 @@ and listed here so a spot check can test them against the transcript:
   the session's previous record (usually the agent's last message: the human
   was reading, then typing), capped at 5 minutes; 1 minute for the opening
   prompt. Headless sessions count zero: a program wrote their prompt.
+- wait for a person: for each time a person woke the agent (a prompt, an
+  interrupt, or an answer to its AskUserQuestion), the time since the agent's
+  own last activity (its messages, tool calls and tool results; system records
+  in between do not count). A wait of WAIT_MIN_S (10 minutes) to WAIT_MAX_S
+  (8 hours) counts: shorter is reading and typing (see attention), longer is
+  a night or a weekend. Headless sessions count zero. The weekly KPI is the
+  wait per hour of active agent time.
 - PR links: the PRs Claude Code itself recorded for the session (`pr-link`
   records), as `owner/repo#number` with the first time each was recorded.
   Codex records none.
@@ -188,6 +195,21 @@ def _attention_seconds(main: Part) -> float:
     return total
 
 
+WAIT_MIN_S, WAIT_MAX_S = 600, 8 * 3600
+
+
+def _waits(main: Part) -> list[tuple[float, str]]:
+    """(seconds, kind) for each wake-up after the agent had done something."""
+    activity = sorted(t for ts in main.activity if (t := _t(ts)))
+    waits = []
+    for ts, kind in main.wakes:
+        t = _t(ts)
+        i = bisect.bisect_left(activity, t) if t else 0
+        if i:
+            waits.append(((t - activity[i - 1]).total_seconds(), kind))
+    return waits
+
+
 def extract(session: Session) -> dict:
     parts = session.parts
     main = session.main or parts[0]
@@ -266,6 +288,7 @@ def extract(session: Session) -> dict:
         "corrections": corrections,
         "autonomy_span_min": _minutes(statistics.median(spans)) if spans else None,
         "attention_min": 0.0 if mode == "headless" else _minutes(_attention_seconds(main)),
+        **_wait_columns(main, mode),
         "agent_turns": sum(len(p.agent_turns) for p in parts),
         "tool_calls": len(calls),
         "tool_errors": sum(errors.values()),
@@ -290,6 +313,13 @@ def extract(session: Session) -> dict:
     }
     row["abandoned"] = not (row["committed"] or row["pushed"] or row["pr_opened"])
     return row
+
+
+def _wait_columns(main: Part, mode: str) -> dict:
+    counted = [] if mode == "headless" else [
+        (s, kind) for s, kind in _waits(main) if WAIT_MIN_S <= s <= WAIT_MAX_S]
+    return {"wait_min": _minutes(sum(s for s, _ in counted)), "waits": len(counted),
+            "answer_wait_min": _minutes(sum(s for s, kind in counted if kind == "answer"))}
 
 
 def _cost(session: Session) -> float | None:

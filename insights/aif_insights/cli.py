@@ -3,7 +3,7 @@
     aif-insights setup                       (macOS: one-time, interactive)
     aif-insights collect [--config PATH] [--local DIR]
     aif-insights status  [--config PATH]
-    aif-insights schedule launchd|cron [--config PATH]
+    aif-insights schedule launchd|cron [--config PATH] [--daily [--install]]
     aif-insights extract [--config PATH] [--local DIR] [--out DIR] [--cache DIR]
     aif-insights github  [--out DIR] [--cache DIR] [--repo OWNER/NAME ...]
     aif-insights kpis    [--out DIR] [--weeks N]
@@ -12,6 +12,7 @@
     aif-insights dokploy-key NAME [--stdin]  (macOS: store a panel's API key)
     aif-insights calibrate sample|digest|check|labels|run|report|consistency|key ...   (rubric calibration, A3)
     aif-insights review [--limit N]   judge each agent session with the rubric (A3)
+    aif-insights daily               extract, review new sessions, rebuild the pages
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import json
 import shutil
 import sys
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from aif_insights import __version__
@@ -61,6 +63,21 @@ def cmd_status(args) -> int:
 def cmd_schedule(args) -> int:
     exe = shutil.which("aif-insights") or "aif-insights"
     config = str(Path(args.config).expanduser()) if args.config else None
+    if args.daily:
+        from aif_insights.setup import DAILY_AT, DAILY_LABEL, daily_path, daily_plist, install_job
+
+        log = Path.home() / "Library" / "Logs" / "aif-insights-daily.log"
+        if args.kind == "cron":
+            print(f"{DAILY_AT[1]} {DAILY_AT[0]} * * * PATH={daily_path()} {exe} daily >> {log} 2>&1")
+            return 0
+        text = daily_plist(exe, log, daily_path())
+        if not args.install:
+            print(text, end="")
+            return 0
+        error = install_job(DAILY_LABEL, text, Path.home())
+        print(f"could not load the daily job: {error}" if error else
+              f"daily job installed: runs `{exe} daily` at {DAILY_AT[0]:02d}:{DAILY_AT[1]:02d}, log {log}")
+        return 1 if error else 0
     if args.kind == "cron":
         argv = [exe, "collect"] + (["--config", config] if config else [])
         # Hourly; the collector skips files still being written.
@@ -286,6 +303,51 @@ def cmd_review(args) -> int:
     return 0
 
 
+#: Most sessions the daily job reviews, so one busy day cannot use up the
+#: subscription unattended; the rest are reviewed the next day.
+DAILY_REVIEW_LIMIT = 40
+
+
+def cmd_daily(args) -> int:
+    """extract, then review, then the dashboard and review page. A failed step
+    is reported and the pages are still rebuilt from what there is."""
+    from aif_insights import review
+    from aif_insights.dashboard import write
+    from aif_insights.derive import build
+
+    out, cache, failed = Path(args.out), Path(args.cache), []
+    stamp = lambda: datetime.now().astimezone().isoformat(timespec="seconds")  # noqa: E731
+    print(f"== daily run {stamp()}", flush=True)
+    try:
+        report = build(load(args.config).open_store(), out=out, cache=cache, workers=args.workers)
+        for line in report.lines():
+            print(line, flush=True)
+        if report.failed:
+            failed.append("extract")
+    except Exception as exc:
+        print(f"extract failed: {type(exc).__name__}: {exc}", flush=True)
+        failed.append("extract")
+    try:
+        result = review.review(out, cache, limit=args.limit, progress=lambda m: print(m, flush=True))
+        print(f"review: {result['assessed']} assessed, {result['unchanged']} unchanged, "
+              f"{len(result['failed'])} failed", flush=True)
+        for line in result["failed"][:5]:
+            print(f"  failed: {line[:300]}", flush=True)
+        if result["failed"]:
+            failed.append("review")
+    except Exception as exc:
+        print(f"review failed: {type(exc).__name__}: {exc}", flush=True)
+        failed.append("review")
+    try:
+        print(f"dashboard written to {write(out, 12)}", flush=True)
+        print(f"reviews written to {review.write_page(out)}", flush=True)
+    except Exception as exc:
+        print(f"pages failed: {type(exc).__name__}: {exc}", flush=True)
+        failed.append("pages")
+    print(f"== done {stamp()}" + (f" with failures: {', '.join(failed)}" if failed else ""), flush=True)
+    return 1 if failed else 0
+
+
 def cmd_setup(_args) -> int:
     try:
         return run_setup()
@@ -310,6 +372,8 @@ def build_parser() -> argparse.ArgumentParser:
     st.set_defaults(func=cmd_setup)
     sc = sub.add_parser("schedule", help="print a launchd plist or cron line")
     sc.add_argument("kind", choices=["launchd", "cron"])
+    sc.add_argument("--daily", action="store_true", help="the daily job (extract, review, dashboard)")
+    sc.add_argument("--install", action="store_true", help="with --daily launchd: install and load it")
     sc.add_argument("--config")
     sc.set_defaults(func=cmd_schedule)
     from aif_insights.derive import DEFAULT_CACHE, DEFAULT_OUT
@@ -349,6 +413,13 @@ def build_parser() -> argparse.ArgumentParser:
     rv.add_argument("--cache", default=str(DEFAULT_CACHE))
     rv.add_argument("--html", default=None, help="where to write the page (default: derived/reviews.html)")
     rv.set_defaults(func=cmd_review)
+    dl = sub.add_parser("daily", help="extract, review new sessions, rebuild the pages (the daily job)")
+    dl.add_argument("--config")
+    dl.add_argument("--out", default=str(DEFAULT_OUT))
+    dl.add_argument("--cache", default=str(DEFAULT_CACHE))
+    dl.add_argument("--workers", type=int, default=16, help="download workers for extract")
+    dl.add_argument("--limit", type=int, default=DAILY_REVIEW_LIMIT, help="most sessions to review")
+    dl.set_defaults(func=cmd_daily)
     dp = sub.add_parser("deploys", help="record Dokploy deployments and join them to merged PRs")
     dp.add_argument("--config")
     dp.add_argument("--out", default=str(DEFAULT_OUT))

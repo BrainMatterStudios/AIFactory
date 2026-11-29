@@ -261,7 +261,7 @@ def consistency(out: Path = DEFAULT_OUT, pair: tuple[str, str] = assess.CONSISTE
                               {k: assess.from_answer(b[k]["answer"]) for k in keys}, keys)
     below = [f for f, bar in assess.CONSISTENCY_BASELINE.items() if result["n"] and (result[f] or 0) < bar]
     return {"rubric": f"{assess.PROMPT_VERSION}{' (sessions read in parts)' if long_only else ''}",
-            "pair": list(pair), **result, "baseline": assess.CONSISTENCY_BASELINE,
+            "pair": list(pair), "long_only": long_only, **result, "baseline": assess.CONSISTENCY_BASELINE,
             "below_baseline": below, "ok": bool(result["n"]) and not below}
 
 
@@ -404,12 +404,12 @@ def page(out: Path = DEFAULT_OUT, model: str = assess.DEFAULT_MODEL) -> str:
         when = str(r.get("first_ts") or "")[:16].replace("T", " ")
         cards.append(f"""
 <details class="s" data-outcome="{html.escape(a['outcome']['status'])}" data-struggle="{html.escape(' '.join(sorted({s['category'] for s in struggles})) or 'none')}"
-  data-agent="{html.escape(r['agent'])}" data-mode="{html.escape(str(r.get('mode')))}">
+  data-agent="{html.escape(r['agent'])}" data-mode="{html.escape(str(r.get('mode')))}" data-user="{html.escape(str(r.get('user')))}">
 <summary><span class="when">{html.escape(when)}</span>
 <span class="tag o-{html.escape(a['outcome']['status'])}">{html.escape(a['outcome']['status'])}</span>
 <span class="tag">{html.escape(first)}</span>
 <span class="what">{html.escape(a['task']['summary'])}</span>
-<span class="meta">{html.escape(r['agent'])} · {html.escape(str(r.get('mode')))} · {html.escape(str(r.get('project') or '?'))}</span></summary>
+<span class="meta">{html.escape(str(r.get('user')))} · {html.escape(r['agent'])} · {html.escape(str(r.get('mode')))} · {html.escape(str(r.get('project') or '?'))}</span></summary>
 <div class="body">
 <h4>How it went</h4><p>{_cited(a.get('reasoning', ''), key)}</p>
 <h4>Outcome: {html.escape(a['outcome']['status'])}</h4>
@@ -466,13 +466,14 @@ Private data: keep this page on this machine.</p>
 <label>Outcome <select id="f-outcome"><option value="">all</option>{options("outcome", calibrate.OUTCOMES)}</select></label>
 <label>Struggle <select id="f-struggle"><option value="">all</option>{options("s", ["none", *calibrate.STRUGGLES])}</select></label>
 <label>Agent <select id="f-agent"><option value="">all</option>{options("a", sorted({r['agent'] for r in records}))}</select></label>
+<label>User <select id="f-user"><option value="">all</option>{options("u", sorted({str(r.get('user')) for r in records}))}</select></label>
 <label>Mode <select id="f-mode"><option value="">all</option>{options("m", sorted({str(r.get('mode')) for r in records}))}</select></label>
 <span class="sub" id="shown"></span>
 </div>
 {"".join(cards) or '<p class="sub">No reviews yet: run <code>aif-insights review</code>.</p>'}
 </main>
 <script>
-const F = ["outcome", "struggle", "agent", "mode"];
+const F = ["outcome", "struggle", "user", "agent", "mode"];
 function apply() {{
   let shown = 0;
   for (const el of document.querySelectorAll("details.s")) {{

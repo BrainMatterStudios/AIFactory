@@ -464,7 +464,9 @@ def format_consistency(c: dict) -> str:
     if not c["n"]:
         return (f"Rubric {c['rubric']}: no sessions answered by both {c['pair'][0]} and {c['pair'][1]}: "
                 f"run `aif-insights calibrate run --via claude-code --models {' '.join(c['pair'])}`.")
-    head = (f"Rubric {c['rubric']}: {c['pair'][0]} and {c['pair'][1]} agree on {c['n']} sessions: "
+    who = (f"Opus judging from {c['pair'][0]}'s notes and from {c['pair'][1]}'s notes agrees"
+           if c.get("long_only") else f"{c['pair'][0]} and {c['pair'][1]} agree")
+    head = (f"Rubric {c['rubric']}: {who} on {c['n']} sessions: "
             f"outcome {_pct(c['outcome'])} (baseline {_pct(c['baseline']['outcome'])}), primary struggle "
             f"{_pct(c['struggle'])} (baseline {_pct(c['baseline']['struggle'])}).")
     return head + ("\nConsistent: at or above the baseline." if c["ok"] else

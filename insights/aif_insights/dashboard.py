@@ -22,6 +22,7 @@ SESSION_KPIS = [
     ("abandoned_rate", "Abandoned-session rate", "share with no commit, push or PR"),
     ("tool_error_rate", "Tool error rate", "failed tool calls / tool calls"),
     ("test_loop_rate", "Test-loop rate", "share of sessions failing one test 3+ times"),
+    ("wait_per_active_hour", "Wait for a person", "hours waiting 10 min-8 h per hour the agent worked"),
     ("cost_usd", "Cost", "USD, Claude only, token-equivalent"),
 ]
 BATCH_KPIS = [

@@ -209,6 +209,12 @@ job, and Codex PR links
 with no tool use (programs that use Claude Code as a model API) are now a separate "batch call" kind, reported as
 calls and cost and left out of the session KPIs.
 
+**Wait for a person (2026-11-29):** the session table records how long the
+agent waited before a person woke it (10 minutes to 8 hours), and the weekly
+KPI is hours waiting per active hour. **Daily job:**
+`aif-insights daily` (launchd, 06:30) rebuilds the table, reviews new sessions
+(at most 40 a day) and rewrites the pages.
+
 - `normalize()` turns each agent's format into one `Session` schema. Parsers
   are version-tolerant: unknown record types are counted and reported.
 - `extract()` computes deterministic signals: interrupts, corrections, tool

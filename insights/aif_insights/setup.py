@@ -9,7 +9,9 @@ It asks for the R2 details and keys, then:
    deleting transcripts after 30 days;
 4. checks the R2 connection with a tiny test upload under `health/`;
 5. installs the hourly launchd job and starts it. Its first run begins straight
-   away and uploads the existing history in the background.
+   away and uploads the existing history in the background;
+6. installs the daily job (06:30): `aif-insights daily` rebuilds the session
+   table, reviews new sessions and rewrites the dashboard.
 
 Re-running it is safe: settings it does not ask about are kept, and it stops
 rather than replace a config file it cannot read.
@@ -31,6 +33,8 @@ from aif_insights import __version__, keychain
 from aif_insights.config import DEFAULT_CONFIG, from_dict, load, slug
 
 LABEL = "com.brainmatter.aif-insights"
+DAILY_LABEL = f"{LABEL}.daily"
+DAILY_AT = (6, 30)
 CLEANUP_DAYS = 3650
 
 
@@ -53,6 +57,53 @@ def plist(exe: str, log: Path) -> str:
 </dict>
 </plist>
 """
+
+
+def daily_plist(exe: str, log: Path, path: str) -> str:
+    """The daily job. `path` is the PATH it runs with: launchd's default
+    holds only system folders, and reviews need the `claude` command."""
+    hour, minute = DAILY_AT
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{DAILY_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe}</string>
+    <string>daily</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>{path}</string></dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>{hour}</integer><key>Minute</key><integer>{minute}</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+"""
+
+
+def daily_path(which=shutil.which) -> str:
+    """PATH for the daily job: the folders of `claude` and `aif-insights`,
+    then the usual system folders."""
+    dirs = [str(Path(found).parent) for name in ("claude", "aif-insights") if (found := which(name))]
+    dirs += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    return ":".join(dict.fromkeys(dirs))
+
+
+def install_job(label: str, text: str, home: Path, run=subprocess.run, uid: int | None = None) -> str | None:
+    """Write a launchd job and (re)load it. Returns an error message, or None."""
+    agent = home / "Library" / "LaunchAgents" / f"{label}.plist"
+    agent.parent.mkdir(parents=True, exist_ok=True)
+    agent.write_text(text, encoding="utf-8")
+    domain = f"gui/{os.getuid() if uid is None else uid}"
+    run(["launchctl", "bootout", f"{domain}/{label}"], capture_output=True, text=True)
+    loaded = run(["launchctl", "bootstrap", domain, str(agent)], capture_output=True, text=True)
+    if loaded.returncode != 0:
+        return f"launchctl exited {loaded.returncode}. Try: launchctl bootstrap {domain} {agent}"
+    return None
 
 
 def _toml_config(user: str, account_id: str, bucket: str, quiet: float,
@@ -239,18 +290,20 @@ def run_setup(
     # 5. hourly job
     exe = exe or shutil.which("aif-insights") or str(Path(sys.argv[0]).resolve())
     log = home / "Library" / "Logs" / "aif-insights.log"
-    agent = home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-    agent.parent.mkdir(parents=True, exist_ok=True)
     log.parent.mkdir(parents=True, exist_ok=True)
-    agent.write_text(plist(exe, log), encoding="utf-8")
-    domain = f"gui/{os.getuid() if uid is None else uid}"
-    run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True, text=True)
-    loaded = run(["launchctl", "bootstrap", domain, str(agent)], capture_output=True, text=True)
-    if loaded.returncode != 0:
-        out(f"✗ could not load the hourly job (launchctl exited {loaded.returncode}). "
-            f"Try: launchctl bootstrap {domain} {agent}")
+    error = install_job(LABEL, plist(exe, log), home, run, uid)
+    if error:
+        out(f"✗ could not load the hourly job ({error})")
         return 1
     out("✓ hourly collection installed and started")
+
+    # 6. daily job
+    daily_log = home / "Library" / "Logs" / "aif-insights-daily.log"
+    error = install_job(DAILY_LABEL, daily_plist(exe, daily_log, daily_path()), home, run, uid)
+    if error:
+        out(f"✗ could not load the daily job ({error})")
+        return 1
+    out(f"✓ daily job installed: table, reviews and dashboard at {DAILY_AT[0]:02d}:{DAILY_AT[1]:02d}")
     out("\nThe first run is uploading your existing history in the background now.")
     out(f"Progress: tail -f {log}")
     out("Status:   aif-insights status")

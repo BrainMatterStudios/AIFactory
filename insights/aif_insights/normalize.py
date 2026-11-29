@@ -172,6 +172,13 @@ class Part:
     #: Timestamp of every record, and of each assistant message.
     timestamps: list[str] = field(default_factory=list)
     agent_turns: list[str] = field(default_factory=list)
+    #: When the agent itself did something: its own messages and tool calls,
+    #: and tool results. System records (reminders, summaries, compaction
+    #: markers) are left out, so they cannot hide a wait.
+    activity: list[str] = field(default_factory=list)
+    #: When a person woke the agent: (time, "prompt" | "interrupt" | "answer"),
+    #: an answer being the reply to the agent's AskUserQuestion.
+    wakes: list[tuple[str, str]] = field(default_factory=list)
     humans: list[Human] = field(default_factory=list)
     calls: dict[str, ToolCall] = field(default_factory=dict)
     commands: list[Command] = field(default_factory=list)
@@ -245,6 +252,7 @@ def parse_part(agent: str, session_id: str, part: str, lines: Iterable[str],
             p.commands = _reconcile(p, state)
         p.compactions = max(state["compacted"], state["ctx_compactions"])
     p.timestamps.sort()
+    p.activity.sort()
     return p
 
 
@@ -277,6 +285,8 @@ def _claude(p: Part, r: dict, ts: str | None, state: dict) -> None:
     elif kind == "assistant":
         message = _dict(r.get("message"))
         model = message.get("model")
+        if ts and model != "<synthetic>":  # a synthetic record is an API error notice, not the agent
+            p.activity.append(ts)
         if model != "<synthetic>":
             _add(p.models, model)
         for block in message.get("content") or []:
@@ -309,12 +319,12 @@ def _claude(p: Part, r: dict, ts: str | None, state: dict) -> None:
         results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] \
             if isinstance(content, list) else []
         for block in results:
-            _claude_result(p, block, state)
+            _claude_result(p, block, state, ts)
         if not results and not p.is_subagent:
             _claude_human(p, ts, _block_text(content), state.get("asked", False), state)
 
 
-def _claude_result(p: Part, block: dict, state: dict) -> None:
+def _claude_result(p: Part, block: dict, state: dict, ts: str | None = None) -> None:
     call_id = str(block.get("tool_use_id"))
     text = _block_text(block.get("content"))
     failed = bool(block.get("is_error"))
@@ -323,6 +333,10 @@ def _claude_result(p: Part, block: dict, state: dict) -> None:
     if call is not None:
         call.ok = not failed
         call.error_class = error_class(text, code) if failed else None
+    if ts:
+        if call is not None and call.tool == "AskUserQuestion" and not p.is_subagent:
+            p.wakes.append((ts, "answer"))
+        p.activity.append(ts)
     command = state.get(f"cmd:{call_id}")
     if command is not None:
         command.ok = not failed
@@ -334,6 +348,8 @@ def _claude_human(p: Part, ts: str | None, text: str, asked: bool, state: dict) 
     stripped = text.lstrip()
     if INTERRUPT_MARKER in text:
         p.humans.append(Human(ts, "interrupt"))
+        if ts:
+            p.wakes.append((ts, "interrupt"))
     elif stripped.startswith(_CLAUDE_INJECTED):
         return
     elif stripped.startswith(("<command-name>", "<command-message>")) or (
@@ -341,6 +357,8 @@ def _claude_human(p: Part, ts: str | None, text: str, asked: bool, state: dict) 
         # Other "<...>" messages are injected by the harness (task
         # notifications, command output, reminders), not typed.
         p.humans.append(Human(ts, "prompt", stripped[:state["text_head"]], after_question=asked))
+        if ts:
+            p.wakes.append((ts, "prompt"))
 
 
 # --- Codex -----------------------------------------------------------------
@@ -378,6 +396,8 @@ def _codex_item(p: Part, item: dict, ts: str | None, state: dict) -> None:
         name = str(item.get("name") or kind)
         p.calls[call_id] = ToolCall(call_id, ts, name)
         state["asked"] = False
+        if ts:
+            p.activity.append(ts)
         if p.timeline is not None and not _codex_commands(name, item):
             _note(p, ts, "tool", name, _codex_target(item))
         if name == "exec":
@@ -390,6 +410,8 @@ def _codex_item(p: Part, item: dict, ts: str | None, state: dict) -> None:
             state[f"polls:{call_id}"] = polled
     elif kind in ("function_call_output", "custom_tool_call_output"):
         call_id = str(item.get("call_id"))
+        if ts:
+            p.activity.append(ts)
         output = item.get("output")
         text = _block_text(output) if isinstance(output, list) else str(output or "")
         code = _exit_code(text)
@@ -422,11 +444,14 @@ def _codex_item(p: Part, item: dict, ts: str | None, state: dict) -> None:
         if text and not text.startswith((*_CODEX_INJECTED, *_CODEX_INJECTED_MORE)):
             p.humans.append(Human(ts, "prompt", text[:state["text_head"]],
                                   after_question=state.get("asked", False)))
+            if ts:
+                p.wakes.append((ts, "prompt"))
     elif kind == "message" and item.get("role") == "assistant":
         state["asked"] = _block_text(item.get("content")).rstrip().endswith("?")
         _note(p, ts, "say", "", _block_text(item.get("content")))
         if ts:
             p.agent_turns.append(ts)
+            p.activity.append(ts)
 
 
 def _note(p: Part, ts: str | None, kind: str, tool: str, text: str) -> None:
@@ -519,6 +544,8 @@ def _codex_event(p: Part, event: dict, ts: str | None, state: dict) -> None:
     kind = event.get("type")
     if kind == "turn_aborted" and not p.is_subagent:
         p.humans.append(Human(ts, "interrupt"))
+        if ts:
+            p.wakes.append((ts, "interrupt"))
     elif kind == "token_count":
         total = _dict(_dict(event.get("info")).get("total_token_usage"))
         if total:

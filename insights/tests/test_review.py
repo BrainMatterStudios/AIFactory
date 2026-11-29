@@ -298,3 +298,20 @@ def test_opus_makes_the_final_judgement_of_a_long_session(world, monkeypatch):
     seen.clear()
     review.review(out, out, model=opus, long_only=True, call=call)
     assert sorted(set(seen)) == [(opus, "judge"), (opus, "notes")]  # the check run varies the notes only
+
+
+def test_the_page_filters_by_user(world):
+    out, _, _, call = world
+    review.review(out, out, call=call)
+    text = review.page(out)
+    assert 'id="f-user"' in text and 'data-user="u"' in text and '"user"' in text
+
+
+def test_the_long_session_check_says_it_compares_notes(world, monkeypatch):
+    out, texts, _, _ = world
+    _long(monkeypatch, texts, long_ids=("s1",))
+    review.review(out, out, call=_fake([]))
+    review.review(out, out, model=assess.CONSISTENCY_PAIR[1], long_only=True, call=_fake([]))
+    message = assess.format_consistency(review.consistency(out))
+    assert "Opus judging from claude-sonnet-5-5's notes and from claude-opus-5-5's notes agrees" in message
+    assert "and claude-opus-5-5 agree on" in assess.format_consistency(review.consistency(out, long_only=False))

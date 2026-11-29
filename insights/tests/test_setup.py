@@ -6,7 +6,7 @@ import json
 import subprocess
 
 from aif_insights import keychain
-from aif_insights.setup import LABEL, run_setup
+from aif_insights.setup import DAILY_LABEL, LABEL, daily_path, daily_plist, run_setup
 from aif_insights.store import LocalStore
 
 
@@ -75,6 +75,11 @@ def test_fresh_setup_stores_keys_writes_config_and_installs_the_job(tmp_path):
     assert "SECRETVALUE" not in plist
     assert ["launchctl", "bootstrap", "gui/501",
             str(tmp_path / "Library" / "LaunchAgents" / f"{LABEL}.plist")] in system.calls
+    daily = (tmp_path / "Library" / "LaunchAgents" / f"{DAILY_LABEL}.plist").read_text()
+    assert "<string>daily</string>" in daily and "<key>Hour</key><integer>6</integer>" in daily
+    assert "SECRETVALUE" not in daily
+    assert ["launchctl", "bootstrap", "gui/501",
+            str(tmp_path / "Library" / "LaunchAgents" / f"{DAILY_LABEL}.plist")] in system.calls
     assert "SECRETVALUE" not in out
 
 
@@ -150,3 +155,13 @@ def test_keychain_is_read_on_macos_when_the_environment_is_empty(monkeypatch):
     system = FakeSystem({keychain.ITEM_KEY_ID: "kc-id", keychain.ITEM_PRIVATE: "kc-secret"})
     assert keychain.credentials(run=system, platform="darwin") == ("kc-id", "kc-secret")
     assert keychain.credentials(run=system, platform="linux") == (None, None)
+
+
+def test_the_daily_job_runs_with_claude_on_its_path(tmp_path):
+    found = {"claude": "/opt/tools/bin/claude", "aif-insights": "/opt/tools/bin/aif-insights"}
+    path = daily_path(found.get)
+    assert path.split(":")[0] == "/opt/tools/bin" and path.count("/opt/tools/bin") == 1
+    assert "/usr/bin" in path and daily_path(lambda _: None).startswith("/opt/homebrew/bin")
+    text = daily_plist("/x/aif-insights", tmp_path / "d.log", path)
+    assert f"<string>{path}</string>" in text and "<key>Minute</key><integer>30</integer>" in text
+    assert "RunAtLoad" not in text  # loading the job must not start a review run

@@ -71,7 +71,16 @@ ready, because the first upload starts as soon as setup finishes. It then:
   deleting transcripts after 30 days;
 - checks the R2 connection with a small test upload under `health/`;
 - installs an hourly launchd job and starts it. The first run uploads your
-  existing history in the background, which can take a while.
+  existing history in the background, which can take a while;
+- installs a daily job (06:30) that runs `aif-insights daily`: it rebuilds the
+  session table, reviews new or changed sessions (at most 40 a day, through
+  Claude Code on your subscription) and rewrites the dashboard and review page.
+  A failed step is logged and the pages are still rebuilt. Its log is
+  `~/Library/Logs/aif-insights-daily.log`.
+
+To add only the daily job to a Mac that is already set up:
+`aif-insights schedule launchd --daily --install`. It runs with a PATH that
+includes the folder of `claude`, which launchd would not otherwise find.
 
 Progress is in `~/Library/Logs/aif-insights.log`; `aif-insights status` shows
 the totals. Re-running setup is safe, and keys already in the Keychain are
@@ -123,7 +132,14 @@ of `aif_insights/signals.py`, so a spot check can test them. Known limits:
   session KPIs, which they would otherwise swamp;
 - human attention is an estimate: for each prompt, the time since the agent's
   last record, capped at 5 minutes (1 minute for the opening prompt). Reading
-  a long answer or reviewing a PR on GitHub is not seen.
+  a long answer or reviewing a PR on GitHub is not seen;
+- **wait for a person** is how long the agent sat idle before a person woke it
+  (a prompt, an interrupt, or an answer to its question), measured from the
+  agent's own last message, tool call or tool result, so system records in
+  between don't hide it. Waits of 10 minutes to 8 hours count; shorter ones are
+  reading and typing, longer ones a night away. The KPI is hours waiting per
+  hour of active time. Active time also includes the person's reading and
+  typing, so it reads lower than a count of the agent's own busy time would.
 
 ```sql
 -- example: sessions with a failing-test loop, last 14 days
