@@ -1,6 +1,6 @@
 # AIFactory roadmap
 
-**Last updated:** 2026-11-24
+**Last updated:** 2026-11-29
 **Supersedes:** the 2026-10-23 roadmap (0.3.1 → 0.8.0), which remains in git
 history. The analysis behind this revision is in
 [REVIEW-2026-11.md](REVIEW-2026-11.md).
@@ -51,10 +51,10 @@ come from scope estimates, not commitments.
 |---|---|---|---|---|---|
 | **0** | — | Start | Retention raised, telemetry on, history backed up, `v0.3-archive` branch created | Both machines exporting OTel to Grafana Cloud | **This week** |
 | **L1** | Lean | Retire | Old machinery removed from `main`; slim CLI | `main` holds only kept modules; CI green | **Done** (merged in #18) |
-| **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer |
-| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops |
-| **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | Weeks 2–4 |
-| **A3** | Analytics | Diagnose | Calibrated rubric pass (batch), weekly synthesis report and deduped issues | Rubric meets the calibration bar; first weekly report filed | Weeks 4–6 |
+| **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, no change since 2026-11-24:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer. Next: bot identity, dispatcher on the VPS, first 5 issues |
+| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops. The exit test cannot be measured until the reconciliation job exists |
+| **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac. Open: Grafana panels, VPS job, Codex PR links |
+| **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Half done:** every session reviewed with reasoning, long sessions read in parts and judged by Opus. Next: the weekly report and the weekly spot check |
 | **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | From week 6, ongoing |
 
 Every session from day one is collected, including those run through the
@@ -338,5 +338,6 @@ lean design fails to handle.
 3. **Which vendor implements and which reviews?** Start with Claude Code
    implementing and Codex reviewing. Revisit after 4 weeks of A2 data on
    rework and first-pass CI.
-4. **Whether to keep the repository public.** The analytics module and rubric
-   are fine to publish. Transcripts and derived data never are.
+4. ~~Whether to keep the repository public.~~ Decided 2026-11-28: private.
+   Transcripts and derived data stay off GitHub either way, and the
+   public-content check still runs, so publishing again later stays possible.
