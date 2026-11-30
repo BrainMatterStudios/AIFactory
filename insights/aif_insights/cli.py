@@ -14,7 +14,7 @@
     aif-insights review [--limit N]   judge each agent session with the rubric (A3)
     aif-insights weekly [--week 2026-W48] [--facts-only]   the weekly report and findings (A3)
     aif-insights changes             each shipped change's KPI before and after (L3)
-    aif-insights daily               extract, review new sessions, the weekly report when due, the pages
+    aif-insights daily               extract, PRs, review new sessions, the weekly report when due, the pages
 """
 from __future__ import annotations
 
@@ -105,13 +105,16 @@ def cmd_github(args) -> int:
 
     report = build(Path(args.out), Path(args.cache), extra_repos=args.repo or (),
                    progress=lambda m: print(m, flush=True))
-    print(f"repositories {report['repositories']}: {report['prs']} PRs, "
-          f"{report['linked_prs']} linked to sessions")
-    print(f"links {report['links']} ({report['linked_by']['pr-link']} from pr-link records, "
-          f"{report['linked_by']['branch']} by branch) covering {report['linked_sessions']} sessions")
-    for line in report["failed"]:
-        print(f"failed: {line}")
+    for line in _github_lines(report):
+        print(line)
     return 1 if report["failed"] else 0
+
+
+def _github_lines(report: dict) -> list[str]:
+    return [f"repositories {report['repositories']}: {report['prs']} PRs, {report['linked_prs']} linked to sessions",
+            f"links {report['links']} ({report['linked_by']['pr-link']} from pr-link records, "
+            f"{report['linked_by']['branch']} by branch) covering {report['linked_sessions']} sessions",
+            *[f"failed: {line}" for line in report["failed"]]]
 
 
 def cmd_deploys(args) -> int:
@@ -311,9 +314,11 @@ DAILY_REVIEW_LIMIT = 40
 
 
 def cmd_daily(args) -> int:
-    """extract, then review, then the dashboard and review page. A failed step
-    is reported and the pages are still rebuilt from what there is."""
-    from aif_insights import review
+    """extract, then the PRs, then review, then the dashboard and review page.
+    A failed step is reported and the pages are still rebuilt from what there is.
+    The PRs come after extract, whose session table they link to, and before the
+    weekly report, whose PR KPIs and repositories they feed."""
+    from aif_insights import github, review
     from aif_insights.dashboard import write
     from aif_insights.derive import build
 
@@ -329,6 +334,15 @@ def cmd_daily(args) -> int:
     except Exception as exc:
         print(f"extract failed: {type(exc).__name__}: {exc}", flush=True)
         failed.append("extract")
+    try:
+        prs = github.build(out, cache, progress=lambda m: print(m, flush=True))
+        for line in _github_lines(prs):
+            print(line, flush=True)
+        if prs["failed"]:
+            failed.append("github")
+    except Exception as exc:
+        print(f"github failed: {type(exc).__name__}: {exc}"[:400], flush=True)
+        failed.append("github")
     try:
         result = review.review(out, cache, limit=args.limit, progress=lambda m: print(m, flush=True))
         print(f"review: {result['assessed']} assessed, {result['unchanged']} unchanged, "

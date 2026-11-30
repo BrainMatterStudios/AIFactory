@@ -73,7 +73,8 @@ ready, because the first upload starts as soon as setup finishes. It then:
 - installs an hourly launchd job and starts it. The first run uploads your
   existing history in the background, which can take a while;
 - installs a daily job (06:30) that runs `aif-insights daily`: it rebuilds the
-  session table, reviews new or changed sessions (at most 40 a day, through
+  session table, fetches new PRs and links them to sessions (as
+  `aif-insights github` does, with the `gh` login), reviews new or changed sessions (at most 40 a day, through
   Claude Code on your subscription), writes the weekly report when last week's
   is missing (so on Mondays, or the first run after), and rewrites the dashboard
   and review page. A failed step is logged and the pages are still rebuilt. Its log is
