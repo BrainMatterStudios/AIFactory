@@ -67,3 +67,20 @@ def test_the_same_struggle_next_week_updates_nothing_new(tmp_path):
                     src, apply=True)
     assert sorted(p.action for p in again.plans) == sorted([Action.SKIP_DEDUP, Action.CREATE])
     assert [i.title for i in again.created] == ["[insights] agent-struggle:flaky_ci/external WARN"]
+
+
+def test_a_weekly_finding_that_recurs_notes_its_open_issue(tmp_path):
+    path = tmp_path / "findings.json"
+    src = MemorySource()
+
+    def week(sessions, minutes, label):
+        f = _finding(sessions, minutes, label)
+        f["evidence"]["note_when_open"] = True
+        path.write_text(json.dumps([f]))
+        report = run_verify(target="insights", data=DictData(), collectors=[FindingsFile(path)])
+        return harvest(report, src, apply=True)
+
+    issue = week(2, 1594, "2026-W47").created[0]
+    second = week(2, 779, "2026-W48")
+    assert second.summary == {"update": 1} and [i.id for i in second.commented] == [issue.id]
+    assert "2026-W48" in src._comments[-1][1] and len(src._issues) == 1

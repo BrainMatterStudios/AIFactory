@@ -14,7 +14,9 @@ import it; this file is the hand-over. Point `observe.collectors` at it:
 and name the file in `FACTORY_FINDINGS` (several paths separated by `:`).
 `factory observe` then files one issue per finding, or recognises the issue it
 filed before (the evidence's `fingerprint_on` names what identifies it), and
-`--apply` is still what makes it file anything.
+`--apply` is still what makes it file anything. A finding whose evidence sets
+`note_when_open` also gets a comment on its open issue each time it recurs, so
+a weekly struggle that keeps coming back shows on its issue week by week.
 
 A missing file reports nothing: the tool may not have run yet. A file that
 exists but is not in the collector shape raises, so `run_verify` reports it as

@@ -401,7 +401,9 @@ def findings(facts: dict, answer: dict | None = None) -> list[dict]:
             "example_sessions": ", ".join(s["example_sessions"]),
             "proposals": "; ".join(titles.get(s["struggle"], [])) or "none this week",
             "see": f"derived/weekly/{facts['week']}.html on the machine that runs aif-insights",
-            "fingerprint_on": ["struggle", "root_cause"]}})
+            "fingerprint_on": ["struggle", "root_cause"],
+            # once a week: the open issue gets a note each week the struggle recurs
+            "note_when_open": True}})
     return out
 
 

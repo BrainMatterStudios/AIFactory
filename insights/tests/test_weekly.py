@@ -117,6 +117,7 @@ def test_findings_are_recurring_struggles_with_numbers_only(world, monkeypatch):
     assert found["name"] == "agent-struggle:flaky_ci/tooling" and found["verdict"] == "WARN"
     ev = found["evidence"]
     assert ev["fingerprint_on"] == ["struggle", "root_cause"] and ev["sessions_in_5_weeks"] == 3
+    assert ev["note_when_open"] is True                  # the open issue gets a note each week
     assert ev["proposals"] == "Retry flaky CI once"
     text = json.dumps(found)
     assert "CI flaked" not in text and "tests kept failing" not in text and "/Users/" not in text

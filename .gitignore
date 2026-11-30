@@ -34,4 +34,5 @@ factory.config.json
 # Root-anchored: a bare `build/` also matches software_factory/build/,
 # which would silently drop the whole build orchestrator package.
 /build/
+/insights/build/
 *.egg-info/

@@ -13,6 +13,10 @@ Four proven mechanisms:
   * **recurrence over re-filing** — a fingerprint matching a *closed* issue means a
     human already ruled on this. The harvester comments on the original and never
     re-files or re-opens it.
+  * **a note on an open match, when asked** — a finding whose evidence sets
+    `note_when_open` gets a comment on its still-open issue each time it is seen,
+    so the issue shows that it keeps recurring. Off by default: a nightly check
+    would comment every night; a weekly report wants one note per week.
 
 Dedup is the whole value of this layer, and it is easy to get subtly wrong. Three
 failure modes are designed against explicitly, each of which was observed filling
@@ -71,6 +75,7 @@ FP_MARKER = "factory-fp:"
 # of the SourceAdapter contract, and importing it from a loop module inside an
 # adapter would close an import cycle.
 __all__ = [
+    "NOTE_WHEN_OPEN",
     "Action",
     "DedupUnavailable",
     "HarvestResult",
@@ -123,6 +128,7 @@ def default_classify(check_name: str, verdict: CheckVerdict) -> IssueClass:
 class Action(str, Enum):
     CREATE = "create"
     SKIP_DEDUP = "skip-dedup"      # an open issue already carries this fingerprint
+    UPDATE = "update"              # an open issue carries it and the finding asked for a note
     RECURRENCE = "recurrence"      # a CLOSED issue carries it — comment, never re-file
     SUPPRESS = "suppress"          # routines say don't file this class
     OVER_BUDGET = "over-budget"    # per-run cap reached
@@ -136,7 +142,7 @@ class IntakePlan:
     draft: IssueDraft | None = None
     existing: Issue | None = None
     signature: str = ""            # the distinct error this plan covers, if any
-    comment: str = ""              # body posted on the original, for RECURRENCE
+    comment: str = ""              # body posted on the original, for RECURRENCE and UPDATE
 
 
 def _expected_outcome(check_name: str) -> str:
@@ -178,6 +184,19 @@ def _render_recurrence(target: str, check_name: str, verdict: str,
     )
 
 
+def _render_update(target: str, check_name: str, verdict: str,
+                   evidence: Mapping, signature: str = "") -> str:
+    shown = {k: v for k, v in evidence.items() if k not in (FINGERPRINT_ON, NOTE_WHEN_OPEN)}
+    ev_lines = "\n".join(f"- **{k}**: {v}" for k, v in shown.items())
+    focus = f"\n**Signature:** `{signature}`\n" if signature else ""
+    return (
+        "**Seen again.** The observe pass matched this open issue's fingerprint.\n\n"
+        f"**Target:** {target} · **Check:** `{check_name}` → **{verdict}**\n"
+        f"{focus}\n"
+        f"**Evidence this time**\n{ev_lines or '- (none)'}\n"
+    )
+
+
 def _title(target: str, check_name: str, verdict: str, signature: str = "") -> str:
     """One title per distinct error, so two root causes never share a card."""
     base = f"[{target}] {check_name} {verdict}"
@@ -198,6 +217,11 @@ def _label(signature: str, limit: int = 60) -> str:
 #: Evidence key a collector can set to name the subset of its evidence that
 #: *identifies* the finding. See `_evidence_signature`.
 FINGERPRINT_ON = "fingerprint_on"
+
+#: Evidence key: true asks for a comment on a matching OPEN issue each time the
+#: finding is seen (see the module docstring). Never part of the fingerprint,
+#: so turning it on does not re-file anything.
+NOTE_WHEN_OPEN = "note_when_open"
 
 
 def _evidence_signature(evidence: Mapping) -> str:
@@ -224,7 +248,8 @@ def _evidence_signature(evidence: Mapping) -> str:
     keys = evidence.get(FINGERPRINT_ON)
     if keys:
         return " ".join(f"{k}={evidence.get(k)}" for k in sorted(keys))
-    return " ".join(f"{k}={v}" for k, v in sorted(evidence.items()) if k != FINGERPRINT_ON)
+    return " ".join(f"{k}={v}" for k, v in sorted(evidence.items())
+                    if k not in (FINGERPRINT_ON, NOTE_WHEN_OPEN))
 
 
 def _signatures_of(check: CheckResult) -> list[str]:
@@ -291,6 +316,15 @@ def plan_intake(
                                                check.verdict.value, check.evidence, signature),
                 ))
                 continue
+            if existing is not None and check.evidence.get(NOTE_WHEN_OPEN) is True:
+                # Still open, and the finding wants the recurrence on record. Like a
+                # recurrence, a note is not a filing and does not spend the budget.
+                plans.append(IntakePlan(
+                    Action.UPDATE, fp, klass, existing=existing, signature=signature,
+                    comment=_render_update(report.target, check.name,
+                                           check.verdict.value, check.evidence, signature),
+                ))
+                continue
             if existing is not None:
                 plans.append(IntakePlan(Action.SKIP_DEDUP, fp, klass,
                                         existing=existing, signature=signature))
@@ -349,8 +383,9 @@ def harvest(
         for p in plans:
             if p.action is Action.CREATE and p.draft is not None:
                 result.created.append(source.create_issue(p.draft))
-            elif p.action is Action.RECURRENCE and p.existing is not None:
-                # Comment only. Re-opening would overrule the human who closed it.
+            elif p.action in (Action.RECURRENCE, Action.UPDATE) and p.existing is not None:
+                # Comment only. Re-opening would overrule the human who closed it,
+                # and an open issue needs no change beyond the note.
                 source.comment(p.existing.id, p.comment)
                 result.commented.append(p.existing)
     return result

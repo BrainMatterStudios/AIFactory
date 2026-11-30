@@ -197,3 +197,55 @@ def test_the_summary_counts_every_action():
         src.close_issue(issue.id)
     summary = harvest(_logs("old", "new"), src, apply=True).summary
     assert summary == {"recurrence": 1, "create": 1}
+
+
+# --------------------------------------------------------------------------- #
+# A note on an open match, when the finding asks for one
+# --------------------------------------------------------------------------- #
+def _weekly(week: str, minutes: int, note: bool = True) -> Report:
+    evidence = {"struggle": "flaky_ci", "root_cause": "tooling", "week": week, "minutes": minutes,
+                "fingerprint_on": ("struggle", "root_cause")}
+    if note:
+        evidence["note_when_open"] = True
+    return _report(CheckResult("agent-struggle:flaky_ci/tooling", CheckVerdict.WARN, evidence),
+                   target="insights")
+
+
+def test_an_open_match_gets_a_note_when_the_finding_asks():
+    src = MemorySource()
+    issue_id = harvest(_weekly("2026-W47", 1594), src, apply=True).created[0].id
+    again = harvest(_weekly("2026-W48", 779), src, apply=True)
+    assert _actions(again.plans) == [Action.UPDATE] and again.created == []
+    assert [i.id for i in again.commented] == [issue_id]
+    posted_to, body = src._comments[-1]
+    assert posted_to == issue_id and "Seen again" in body
+    assert "2026-W48" in body and "779" in body
+    assert "note_when_open" not in body and "fingerprint_on" not in body
+    assert not src.get_issue(issue_id).is_closed
+    assert again.summary == {"update": 1}
+
+
+def test_a_note_is_only_planned_without_apply_and_spends_no_budget():
+    src = MemorySource()
+    harvest(_weekly("2026-W47", 1594), src, apply=True)
+    plans = plan_intake(_weekly("2026-W48", 779), src, routines={"budget": {"max_filed_per_run": 0}})
+    assert _actions(plans) == [Action.UPDATE]
+    harvest(_weekly("2026-W48", 779), src, apply=False)
+    assert src._comments == []
+
+
+def test_asking_for_notes_does_not_change_the_fingerprint():
+    src = MemorySource()
+    harvest(_weekly("2026-W47", 1594, note=False), src, apply=True)
+    assert _actions(plan_intake(_weekly("2026-W48", 779), src)) == [Action.UPDATE]
+    plain = _report(CheckResult("run_status:nightly", CheckVerdict.FAIL, {"detail": "exit 1"}))
+    noted = _report(CheckResult("run_status:nightly", CheckVerdict.FAIL,
+                                {"detail": "exit 1", "note_when_open": True}))
+    harvest(plain, src, apply=True)
+    assert _actions(plan_intake(noted, src)) == [Action.UPDATE]
+
+
+def test_a_closed_match_is_still_a_recurrence_when_notes_are_on():
+    src = MemorySource()
+    src.close_issue(harvest(_weekly("2026-W47", 1594), src, apply=True).created[0].id)
+    assert _actions(harvest(_weekly("2026-W48", 779), src, apply=True).plans) == [Action.RECURRENCE]
