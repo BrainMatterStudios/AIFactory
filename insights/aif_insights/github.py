@@ -13,9 +13,12 @@ Rules (one definition each, see docs/REVIEW-2026-11.md section 4.1):
 
 - link: a session's own `pr-link` records ("pr-link", certain), except one
   first recorded more than an hour after the PR closed: Claude Code also
-  records a PR the session only looked at. A session with no `pr-link` is
+  records a PR the session only looked at. For Codex, which writes no such
+  records, a PR URL printed by a successful `gh pr create` counts as one.
+  A session with no `pr-link` is
   matched by branch instead ("branch", likely): it made at least one tool
-  call, its working folder has the repository's name, a branch it worked on
+  call, it ran in the repository (its recorded git remote, or else a working
+  folder with the repository's name), a branch it worked on
   equals the PR's head branch, and it started between 14 days before the PR
   opened and 1 day after it closed. A session linked to n PRs gives each 1/n of its cost
   and attention.
@@ -255,10 +258,12 @@ def link(sessions: Iterable[dict], prs: list[dict], aliases: dict[str, str]) -> 
     """Session <-> PR edges. `aliases` maps a lower-cased repository name as
     sessions recorded it to its current name (renames)."""
     by_key = {(p["repo"].lower(), p["number"]): p for p in prs}
-    by_branch: dict[tuple[str, str], list[dict]] = {}
+    by_branch: dict[tuple[str, str], list[dict]] = {}     # (folder name, head branch)
+    by_repo_branch: dict[tuple[str, str], list[dict]] = {}  # (owner/name, head branch)
     for p in prs:
         if p["head_ref"]:
             by_branch.setdefault((p["repo"].split("/")[1].lower(), p["head_ref"]), []).append(p)
+            by_repo_branch.setdefault((p["repo"].lower(), p["head_ref"]), []).append(p)
     edges = []
     for s in sessions:
         found: list[tuple[dict, str]] = []
@@ -271,12 +276,17 @@ def link(sessions: Iterable[dict], prs: list[dict], aliases: dict[str, str]) -> 
             at = _t(entry.get("ts"))
             if pr and not (closed and at and at > closed + LINK_AFTER_CLOSE):
                 found.append((pr, "pr-link"))
-        if not recorded and s.get("tool_calls") and s.get("project") and s.get("first_ts"):
+        repo = s.get("repo")
+        if not recorded and s.get("tool_calls") and (repo or s.get("project")) and s.get("first_ts"):
             started = _t(s["first_ts"])
             for branch in s.get("branches") or []:
                 if branch.lower() in _SHARED_BRANCHES:
                     continue
-                for pr in by_branch.get((s["project"].lower(), branch), []):
+                # The recorded remote names the repository exactly; a folder
+                # name can be a parent folder or another checkout's name.
+                candidates = (by_repo_branch.get((aliases.get(repo.lower(), repo).lower(), branch), [])
+                              if repo else by_branch.get((s["project"].lower(), branch), []))
+                for pr in candidates:
                     ended = _t(pr["merged_at"] or pr["closed_at"]) or datetime.now(UTC)
                     if _t(pr["created_at"]) - BRANCH_BEFORE <= started <= ended + BRANCH_AFTER:
                         found.append((pr, "branch"))
@@ -301,15 +311,19 @@ def build(out: Path, cache: Path, post: Post | None = None, extra_repos: Iterabl
     if not Path(table).is_dir():
         raise FileNotFoundError(f"no session table at {table}: run `aif-insights extract` first")
     con = duckdb.connect()
-    cols = ["agent", "user", "session_id", "project", "branches", "first_ts", "tool_calls", "pr_links"]
-    cur = con.execute(f"SELECT {', '.join(cols)} FROM read_parquet('{table}/*/*.parquet', "
-                      f"hive_partitioning = true)")
+    source = f"read_parquet('{table}/*/*.parquet', hive_partitioning = true)"
+    present = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()}
+    cols = ["agent", "user", "session_id", "project", "repo", "branches", "first_ts", "tool_calls", "pr_links"]
+    # A table built before the `repo` column existed reads as no recorded remote.
+    select = ", ".join(c if c in present else f"NULL AS {c}" for c in cols)
+    cur = con.execute(f"SELECT {select} FROM {source}")
     sessions = [dict(zip(cols, row, strict=True)) for row in cur.fetchall()]
     # DuckDB may type columns on the way back (UUID ids, timestamps): use text.
     sessions = [{**s, "session_id": str(s["session_id"]),
                  "first_ts": s["first_ts"] if isinstance(s["first_ts"], str)
                  else (s["first_ts"].isoformat() if s["first_ts"] else None)} for s in sessions]
     wanted = {e["pr"].rpartition("#")[0] for s in sessions for e in (s["pr_links"] or [])}
+    wanted.update(s["repo"] for s in sessions if s["repo"] and s["tool_calls"])
     wanted.update(extra_repos)
     starts = sorted(s["first_ts"] for s in sessions if s["first_ts"])
     since = (_t(starts[0]) - BRANCH_BEFORE).isoformat().replace("+00:00", "Z") if starts else None

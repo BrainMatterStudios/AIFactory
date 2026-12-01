@@ -94,11 +94,11 @@ def test_pr_row_lead_time():
 
 
 def _session(sid, *, links=(), project="widgets", branches=("feat-x",),
-             first="2026-11-23T08:00:00+00:00", agent="codex", tool_calls=3):
+             first="2026-11-23T08:00:00+00:00", agent="codex", tool_calls=3, repo=None):
     def entry(link):
         ref, _, ts = link.partition("@")
         return {"pr": ref, "ts": ts or "2026-11-23T10:00:00Z"}
-    return {"agent": agent, "user": "u", "session_id": sid, "project": project,
+    return {"agent": agent, "user": "u", "session_id": sid, "project": project, "repo": repo,
             "branches": list(branches), "first_ts": first, "tool_calls": tool_calls,
             "pr_links": [entry(link) for link in links]}
 
@@ -122,6 +122,19 @@ def test_links_come_from_pr_link_records_then_from_branches():
     got = {(e["session_id"], e["number"], e["how"]) for e in edges}
     assert got == {("a", 7, "pr-link"), ("b", 7, "branch"), ("c", 8, "branch"),
                    ("g", 7, "pr-link")}
+
+
+def test_a_recorded_remote_matches_the_repository_whatever_the_folder():
+    """A session in a parent folder ("work") matches by its git remote; a
+    remote naming another repository wins over a matching folder name."""
+    prs = [pr_row("acme/widgets", _pr(7)), pr_row("acme/gadgets", _pr(8))]
+    edges = link([
+        _session("a", project="work", repo="acme/widgets"),
+        _session("b", project="widgets", repo="acme/other"),
+        _session("c", project="work", repo="acme/OLD-widgets"),      # renamed since
+    ], prs, {"acme/old-widgets": "acme/widgets"})
+    assert {(e["session_id"], e["repo"], e["number"], e["how"]) for e in edges} == {
+        ("a", "acme/widgets", 7, "branch"), ("c", "acme/widgets", 7, "branch")}
 
 
 def test_a_session_linked_to_two_prs_gives_each_half():

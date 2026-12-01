@@ -31,9 +31,11 @@ and listed here so a spot check can test them against the transcript:
   (8 hours) counts: shorter is reading and typing (see attention), longer is
   a night or a weekend. Headless sessions count zero. The weekly KPI is the
   wait per hour of active agent time.
-- PR links: the PRs Claude Code itself recorded for the session (`pr-link`
-  records), as `owner/repo#number` with the first time each was recorded.
-  Codex records none.
+- PR links: the PRs the session opened or worked on, as `owner/repo#number`
+  with the first time each was recorded: Claude Code's own `pr-link` records,
+  and for Codex, which writes none, the URL a successful `gh pr create` printed.
+- repo: the repository the session ran in, from the agent's record of its git
+  remote (`owner/name`). Codex records it; Claude Code does not, so it is None.
 - kind: "batch" for a headless session that made no tool call: a program
   using the agent as a model API, plus the odd headless run that died before acting.
   Everything else is "agent". Session KPIs count agent sessions only.
@@ -269,6 +271,8 @@ def extract(session: Session) -> dict:
         "first_ts": first.isoformat() if first else None,
         "last_ts": stamps[-1].isoformat() if stamps else None,
         "project": project(main.cwd),
+        #: owner/name from the agent's own record of its git remote (Codex), else None.
+        "repo": next((p.repo for p in parts if p.repo), None),
         "cwd": main.cwd,
         "branches": sorted({b for p in parts for b in p.branches}),
         "models": sorted({m for p in parts for m in p.models}),

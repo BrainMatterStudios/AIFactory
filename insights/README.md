@@ -179,8 +179,11 @@ The rules (link, first-pass CI, docs-only, rework, lead time) are listed at the
 top of `aif_insights/github.py`. Known limits:
 
 - Claude Code sessions are linked by its own `pr-link` records, which are
-  certain. Codex records none, so Codex sessions are matched by repository
-  folder and branch name, a weaker link marked `branch`;
+  certain. Codex writes none; a PR URL printed by a successful `gh pr create`
+  in the session counts instead. A PR opened another way (the Codex app's own
+  button, a browser) is matched by repository and branch name, a weaker link
+  marked `branch`. Codex records its git remote, so its repository is exact;
+  for Claude Code the working folder's name stands in;
 - cost per merged PR counts Claude Code sessions only (Codex cost is empty);
 - a squashed or force-pushed PR has lost its first pushed commit, so its
   first-pass CI reads the earliest commit that remains.

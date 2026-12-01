@@ -349,6 +349,48 @@ def test_a_polled_codex_command_gets_its_final_result():
     assert (row["test_runs"], row["test_failures"], row["test_unknown"]) == (1, 1, 0)
 
 
+def test_codex_records_its_repository_and_the_prs_it_opened():
+    """Codex writes no pr-link records: its git remote names the repository,
+    and a successful `gh pr create` prints the PR it opened. A PR only viewed,
+    or a create that failed, is not a link."""
+    url = "https://github.com/acme/shop/pull/{}"
+    lines = [
+        _codex("session_meta", 0, id="r", cwd="/w/stores", originator="Codex Desktop",
+               git={"branch": "feat-cart", "repository_url": "git@github.com:acme/shop.git"}),
+        # A direct call, its output carrying the URL.
+        _codex("response_item", 1, type="function_call", name="exec_command", call_id="a",
+               arguments=json.dumps({"cmd": "gh pr create --fill --base develop"})),
+        _codex("response_item", 2, type="function_call_output", call_id="a",
+               output=f"Creating pull request\n{url.format(12)}\nProcess exited with code 0"),
+        # The desktop app's own record of a command, with its exit code.
+        _codex("event_msg", 3, type="item_completed", item={
+            "type": "CommandExecution", "id": "ce1", "command": ["/bin/zsh", "-lc", "gh pr create -t x"],
+            "exit_code": 0, "aggregated_output": f"see {url.format(3)} first\n{url.format(14)}\n"}),
+        _codex("event_msg", 4, type="item_completed", item={
+            "type": "CommandExecution", "id": "ce2", "command": ["/bin/zsh", "-lc", "gh pr create -t y"],
+            "exit_code": 1, "aggregated_output": f"a pull request already exists: {url.format(9)}\n"}),
+        _codex("event_msg", 5, type="item_completed", item={
+            "type": "CommandExecution", "id": "ce3", "command": ["/bin/zsh", "-lc", "gh pr view 5"],
+            "exit_code": 0, "aggregated_output": url.format(5)}),
+    ]
+    [session] = fold([("bob", parse_part(CODEX, "r", "session", lines))])
+    row = extract(session)
+    assert row["repo"] == "acme/shop" and row["project"] == "stores"
+    assert [link["pr"] for link in row["pr_links"]] == ["acme/shop#12", "acme/shop#14"]
+
+
+@pytest.mark.parametrize(("url", "repo"), [
+    ("https://github.com/acme/shop.git", "acme/shop"),
+    ("https://github.com/acme/shop", "acme/shop"),
+    ("git@github.com:acme/my.shop.git", "acme/my.shop"),
+    ("https://gitlab.com/acme/shop.git", None),
+    (None, None),
+])
+def test_github_remotes_name_the_repository(url, repo):
+    from aif_insights.normalize import github_repo
+    assert github_repo(url) == repo
+
+
 def test_an_empty_archive_builds_nothing_and_does_not_crash(tmp_path):
     pytest.importorskip("duckdb")
     report = build(LocalStore(tmp_path / "bucket"), out=tmp_path / "derived",

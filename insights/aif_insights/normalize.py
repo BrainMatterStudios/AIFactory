@@ -188,7 +188,12 @@ class Part:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     cost_usd: float | None = None
-    #: Claude Code `pr-link` records: (owner/repo, PR number, timestamp).
+    #: The repository the session ran in (owner/name), when the agent records
+    #: its remote: Codex does, in `session_meta.git.repository_url`.
+    repo: str | None = None
+    #: PRs the session opened or worked on: (owner/repo, PR number, timestamp).
+    #: Claude Code writes `pr-link` records; for Codex, the URL a successful
+    #: `gh pr create` printed.
     pr_links: list[tuple[str, int, str | None]] = field(default_factory=list)
     #: Only with `parse_part(..., timeline=True)`, for session digests: what
     #: the agent said and which tools it pointed where, in order, as
@@ -203,6 +208,32 @@ def _add(items: list[str], value) -> None:
 
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+_GITHUB_REMOTE = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+_PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
+_PR_CREATE = re.compile(r"\bgh\s+pr\s+create\b")
+
+
+def github_repo(url) -> str | None:
+    """`owner/name` of a GitHub remote URL (https or ssh), else None."""
+    m = _GITHUB_REMOTE.search(url.strip()) if isinstance(url, str) else None
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def _add_link(p: Part, repo: str, number: int, ts: str | None) -> None:
+    if all((repo, number) != seen[:2] for seen in p.pr_links):
+        p.pr_links.append((repo, number, ts))
+
+
+def _codex_created_pr(p: Part, commands: Iterable[str], output: str, ts: str | None) -> None:
+    """A `gh pr create` that printed a PR URL opened that PR. The URL is the
+    last one printed: `gh` ends with it, after any links in its own output."""
+    if any(_PR_CREATE.search(c) for c in commands):
+        found = _PR_URL.findall(output)
+        if found:
+            repo, number = found[-1]
+            _add_link(p, repo, int(number), ts)
 
 
 def _block_text(content) -> str:
@@ -264,9 +295,7 @@ def _claude(p: Part, r: dict, ts: str | None, state: dict) -> None:
         # Written by Claude Code when the session opens or works on a PR.
         repo, number = r.get("prRepository"), r.get("prNumber")
         if isinstance(repo, str) and "/" in repo and isinstance(number, int):
-            link = (repo, number, ts)
-            if all(link[:2] != seen[:2] for seen in p.pr_links):
-                p.pr_links.append(link)
+            _add_link(p, repo, number, ts)
         return
     if not isinstance(kind, str) or kind not in _CLAUDE_KNOWN:
         p.unknown_types[str(kind)] += 1
@@ -375,6 +404,7 @@ def _codex(p: Part, r: dict, ts: str | None, state: dict) -> None:
         state["meta"] = True
         p.cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
         _add(p.branches, _dict(payload.get("git")).get("branch"))
+        p.repo = github_repo(_dict(payload.get("git")).get("repository_url"))
         p.version = payload.get("cli_version") if isinstance(payload.get("cli_version"), str) else None
         p.entrypoint = payload.get("originator") if isinstance(payload.get("originator"), str) else None
         parent = payload.get("parent_thread_id")
@@ -423,6 +453,8 @@ def _codex_item(p: Part, item: dict, ts: str | None, state: dict) -> None:
         elif call is not None:
             call.ok = True  # the tool returned; whether a command inside it worked is unknown
         commands = state.get(f"cmds:{call_id}", [])
+        if not code:      # finished without a failing exit code
+            _codex_created_pr(p, (c.text for c in commands), text, ts)
         if len(commands) == 1:
             commands[0].output = _keep(commands[0], text)
             if code is not None:
@@ -571,5 +603,8 @@ def _codex_event(p: Part, event: dict, ts: str | None, state: dict) -> None:
                 entry = Command(ts, command, ok=code == 0 if isinstance(code, int) else None,
                                 exit_code=code if isinstance(code, int) else None,
                                 source=f"ce:{item.get('id')}" if item.get("id") else "")
-                entry.output = _keep(entry, str(item.get("aggregated_output") or ""))
+                output = str(item.get("aggregated_output") or "")
+                entry.output = _keep(entry, output)
+                if code == 0:
+                    _codex_created_pr(p, [command], output, ts)
                 state["ce_commands"].append(entry)
