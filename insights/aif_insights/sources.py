@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -92,6 +92,16 @@ def read_transcript(path: Path) -> str:
     return _zstd_decompress(path.read_bytes()).decode("utf-8", errors="replace")
 
 
-def discover(claude: Path | None = None, codex: Path | None = None) -> Iterator[TranscriptFile]:
-    yield from discover_claude(claude)
+def discover(claude: Path | None = None, codex: Path | None = None,
+             extra_claude: Sequence[Path] = ()) -> Iterator[TranscriptFile]:
+    """Every transcript: the main Claude Code folder, then each further one
+    (another account's `projects/`, skipped if it is the main folder), then Codex."""
+    main = claude or claude_root()
+    yield from discover_claude(main)
+    seen = {main.expanduser().resolve()}
+    for root in extra_claude:
+        key = root.expanduser().resolve()
+        if key not in seen:
+            seen.add(key)
+            yield from discover_claude(root.expanduser())
     yield from discover_codex(codex)

@@ -150,9 +150,10 @@ def collect(cfg: Config, store: Store, *, now: float | None = None,
         now = time.time() if now is None else now
         claude = Path(cfg.claude_root).expanduser() if cfg.claude_root else None
         codex = Path(cfg.codex_root).expanduser() if cfg.codex_root else None
+        extra = [Path(r).expanduser() / "projects" for r in cfg.extra_claude_roots]
         last_save = time.monotonic()
         try:
-            for file in discover(claude, codex):
+            for file in discover(claude, codex, extra):
                 before = (report.uploaded, report.excluded)
                 started = time.monotonic()
                 try:

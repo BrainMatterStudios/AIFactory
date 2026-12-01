@@ -8,6 +8,9 @@ R2 credentials are read from the environment by the R2 store.
     store = "r2"                   # "r2" or "local"
     quiet_minutes = 30             # skip files written to more recently than this
     exclude_cwd = ["*/clients/acme/*"]   # never upload sessions run under these paths
+    # Other Claude Code accounts on this machine (each one's CLAUDE_CONFIG_DIR);
+    # their sessions are collected too, under the same user.
+    extra_claude_roots = ["~/claude-work-account"]
 
     [r2]
     account_id = "<cloudflare account id>"
@@ -49,6 +52,8 @@ class Config:
     state_dir: str = "~/.local/state/aif-insights"
     claude_root: str | None = None
     codex_root: str | None = None
+    #: Further Claude Code config folders (each `CLAUDE_CONFIG_DIR`); their `projects/` is read too.
+    extra_claude_roots: tuple[str, ...] = ()
     #: `[[dokploy]]` panels whose deployments `collect` snapshots (no secrets).
     dokploy: tuple[dict, ...] = ()
     #: `[issues] repo`: where the daily job files the weekly findings (unset: it files none).
@@ -101,6 +106,7 @@ def from_dict(data: dict) -> Config:
         "state_dir": data.get("state_dir", "~/.local/state/aif-insights"),
         "claude_root": data.get("claude_root"),
         "codex_root": data.get("codex_root"),
+        "extra_claude_roots": tuple(data.get("extra_claude_roots") or ()),
         "dokploy": tuple(data.get("dokploy") or ()),
         "issues_repo": (data.get("issues") or {}).get("repo"),
     }

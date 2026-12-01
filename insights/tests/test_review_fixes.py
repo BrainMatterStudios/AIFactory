@@ -219,6 +219,7 @@ def test_rerunning_setup_keeps_every_custom_setting(tmp_path):
     path.write_text(
         'user="t"\nmachine="custom-box"\nstore="r2"\nquiet_minutes=45\n'
         'state_dir="/custom/state"\nclaude_root="/custom/claude"\ncodex_root="/custom/codex"\n'
+        'extra_claude_roots=["~/other-account"]\n'
         'exclude_cwd=["*/secret/*"]\n[r2]\naccount_id="a"\nbucket="b"\n'
         'endpoint="https://custom.test"\n[local]\ndir="/custom/local"\n'
     )
@@ -230,6 +231,7 @@ def test_rerunning_setup_keeps_every_custom_setting(tmp_path):
     assert saved["state_dir"] == "/custom/state"
     assert saved["claude_root"] == "/custom/claude"
     assert saved["codex_root"] == "/custom/codex"
+    assert saved["extra_claude_roots"] == ["~/other-account"]
     assert saved["exclude_cwd"] == ["*/secret/*"]
     assert saved["r2"]["endpoint"] == "https://custom.test"
     assert saved["local"]["dir"] == "/custom/local"

@@ -262,6 +262,22 @@ def test_collect_archives_redacted_files_with_index(tmp_path, homes):
     assert (tmp_path / "archive" / index["raw_key"]).is_file()
 
 
+def test_collect_reads_every_claude_account_on_the_machine(tmp_path, homes):
+    """A second account (its own CLAUDE_CONFIG_DIR) is collected under the same
+    user; listing the main folder again does not read it twice."""
+    other = tmp_path / "work-account"
+    project = other / "projects" / "-work-other"
+    project.mkdir(parents=True)
+    (project / "s2.jsonl").write_text("\n".join(_claude_lines()) + "\n")
+    cfg = _cfg(tmp_path, homes, extra_claude_roots=[str(other), str(homes[0].parent / "nowhere")])
+    report = collect(cfg, LocalStore(cfg.local_dir))
+    assert report.failed == 0, report.errors
+    assert report.uploaded == 4
+    assert list((tmp_path / "archive" / "raw" / "claude-code" / "Alice-M").rglob("s2/session.*.jsonl.gz"))
+    found = [f.session_id for f in discover(homes[0], homes[1], [homes[0], other / "projects"])]
+    assert found.count("s1") == 2 and found.count("s2") == 1      # s1: the session and its subagent
+
+
 def test_second_run_skips_unchanged_and_growth_creates_a_new_object(tmp_path, homes):
     cfg = _cfg(tmp_path, homes)
     store = LocalStore(cfg.local_dir)

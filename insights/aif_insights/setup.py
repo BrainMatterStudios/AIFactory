@@ -115,6 +115,9 @@ def _toml_config(user: str, account_id: str, bucket: str, quiet: float,
     for key in ("machine", "state_dir", "claude_root", "codex_root"):
         if isinstance(previous.get(key), str):
             text += f"{key} = {json.dumps(previous[key])}\n"
+    extra = [r for r in previous.get("extra_claude_roots") or [] if isinstance(r, str)]
+    if extra:
+        text += f"extra_claude_roots = {json.dumps(extra)}\n"
     text += (
         'store = "r2"\n'
         f"quiet_minutes = {quiet:g}\n"
