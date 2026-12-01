@@ -52,7 +52,7 @@ come from scope estimates, not commitments.
 | **0** | — | Start | Retention raised, telemetry on, history backed up, `v0.3-archive` branch created | Both machines exporting OTel to Grafana Cloud | **This week** |
 | **L1** | Lean | Retire | Old machinery removed from `main`; slim CLI | `main` holds only kept modules; CI green | **Done** (merged in #18) |
 | **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, no change since 2026-11-24:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer. Next: bot identity, dispatcher on the VPS, first 5 issues |
-| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops. The exit test cannot be measured until the reconciliation job exists |
+| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops; the reconciliation job (`aif-insights reconcile`, in the daily job since 2026-12-01) measures the exit test for Claude Code |
 | **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac, Codex PR links (from `gh pr create` output and the recorded git remote, 2026-12-01). Open: Grafana panels, VPS job |
 | **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29), and the daily job files its findings as deduped issues (#42; first five filed 2026-11-29). Open: the weekly spot checks |
 | **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | **Started 2026-11-29:** the weekly report measures each shipped change's KPI before and after. No change shipped yet |
@@ -162,8 +162,16 @@ primary source and the Compliance API as a backfill and weekly completeness
 check. The collector (`insights/`, `aif-insights collect`) runs hourly on both
 laptops and uploads to R2. Redaction was hardened twice (encoded secrets with
 slashes, and blobs with plain stretches). The Codex parser was checked against real files, which Codex stores compressed (`.jsonl.zst`); collecting them merged
-in #23. Remaining: the VPS install, the Compliance API backfill, and the reconciliation job, which needs
-OTel first.
+in #23. Remaining: the VPS install and the Compliance API backfill.
+
+**Reconciliation (2026-12-01):** `aif-insights reconcile` compares the Claude
+Code session ids Grafana saw each UTC day (from the OTel logs) with the
+archived sessions, and the daily job runs it. Grafana holds Claude Code logs
+from 2026-11-26. The first run found every session archived on each day
+except 2026-11-27, whose gaps were the session review's own `claude -p`
+calls, which keep no transcript; those calls are now labelled and left out.
+Codex is not reconciled, because its telemetry also names internal threads
+with no transcript of their own.
 
 - Package `insights/` (Python `aif_insights`, with its own `pyproject.toml`,
   installed separately). It must **not** import `software_factory`, enforced by

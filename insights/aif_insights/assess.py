@@ -352,12 +352,26 @@ def claude_code_argv(model: str, system: str = SYSTEM, schema: dict = SCHEMA) ->
             "--setting-sources", ""]
 
 
+#: Telemetry label on the review's own `claude -p` calls. They keep no transcript
+#: (`--no-session-persistence`), so the archive reconciliation leaves them out.
+PURPOSE_ATTRIBUTE = "aif.purpose=review"
+
+
+def review_env(env=None) -> dict[str, str]:
+    """The environment for a review call: the caller's, with the review label
+    added to any OpenTelemetry resource attributes it already sets."""
+    env = dict(os.environ if env is None else env)
+    current = env.get("OTEL_RESOURCE_ATTRIBUTES", "").strip().strip(",")
+    env["OTEL_RESOURCE_ATTRIBUTES"] = f"{current},{PURPOSE_ATTRIBUTE}" if current else PURPOSE_ATTRIBUTE
+    return env
+
+
 def _claude_code_call(model: str, digest: str, runner=subprocess.run, *, system: str = SYSTEM,
                       schema: dict = SCHEMA, raw: bool = False) -> dict:
     """One answer through `claude -p`: the rubric on a digest by default, or
     `system` and `schema` on `digest` as given when `raw`. Raises on any failure."""
     proc = runner(claude_code_argv(model, system, schema), input=digest if raw else f"Digest:\n\n{digest}",
-                  capture_output=True, text=True, timeout=900)
+                  capture_output=True, text=True, timeout=900, env=review_env())
     if proc.returncode != 0:
         raise RuntimeError(f"claude exited {proc.returncode}: {(proc.stderr or proc.stdout)[-300:]}")
     out = json.loads(proc.stdout)

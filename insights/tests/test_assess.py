@@ -208,6 +208,9 @@ def test_claude_code_call_reads_the_structured_answer():
         assert "--strict-mcp-config" in argv and "--disable-slash-commands" in argv
         assert argv[argv.index("--setting-sources") + 1] == ""
         assert kwargs["input"].startswith("Digest:")
+        # the review's calls keep no transcript: their telemetry is labelled so
+        # the archive reconciliation leaves them out
+        assert kwargs["env"]["OTEL_RESOURCE_ATTRIBUTES"].endswith("aif.purpose=review")
         out = {"is_error": False, "structured_output": _answer(), "stop_reason": "end_turn",
                "total_cost_usd": 0.02, "modelUsage": {"claude-haiku-5-5": {
                    "inputTokens": 10, "cacheReadInputTokens": 5, "outputTokens": 3}}}
@@ -251,3 +254,9 @@ def test_report_scores_each_check_round_and_reads_older_rubric_versions(tmp_path
     assert m["by_round"][1]["outcome"] == 1.0 and m["by_round"][2]["outcome"] == 0.5
     assert "round 2 50%" in format_report(report(tmp_path))
     assert report(tmp_path, rubric="v0")["models"] == {}
+
+
+def test_the_review_label_is_added_to_existing_resource_attributes():
+    assert assess.review_env({})["OTEL_RESOURCE_ATTRIBUTES"] == "aif.purpose=review"
+    env = assess.review_env({"OTEL_RESOURCE_ATTRIBUTES": "team=x,", "HOME": "/h"})
+    assert env["OTEL_RESOURCE_ATTRIBUTES"] == "team=x,aif.purpose=review" and env["HOME"] == "/h"

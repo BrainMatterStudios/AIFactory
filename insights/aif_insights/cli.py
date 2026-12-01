@@ -314,7 +314,8 @@ DAILY_REVIEW_LIMIT = 40
 
 
 def cmd_daily(args) -> int:
-    """extract, then the PRs, then review, then the dashboard and review page.
+    """extract, then the PRs, then the archive reconciliation, then review, then
+    the dashboard and review page.
     A failed step is reported and the pages are still rebuilt from what there is.
     The PRs come after extract, whose session table they link to, and before the
     weekly report, whose PR KPIs and repositories they feed."""
@@ -343,6 +344,17 @@ def cmd_daily(args) -> int:
     except Exception as exc:
         print(f"github failed: {type(exc).__name__}: {exc}"[:400], flush=True)
         failed.append("github")
+    from aif_insights import reconcile
+
+    if reconcile.credentials() is None:
+        print("reconcile: skipped, no Grafana credentials", flush=True)
+    else:
+        try:
+            for line in _reconcile_lines(reconcile.run(out), 7):
+                print(f"reconcile: {line}", flush=True)
+        except Exception as exc:
+            print(f"reconcile failed: {type(exc).__name__}: {exc}"[:400], flush=True)
+            failed.append("reconcile")
     try:
         result = review.review(out, cache, limit=args.limit, progress=lambda m: print(m, flush=True))
         print(f"review: {result['assessed']} assessed, {result['unchanged']} unchanged, "
@@ -402,6 +414,31 @@ def cmd_weekly(args) -> int:
     for note in result["notes"]:
         print(f"  note: {note}")
     print(f"written to {result['html']} and {result['md']} (private data: keep them on this machine)")
+    return 0
+
+
+def _reconcile_lines(rows: list[dict], days: int) -> list[str]:
+    from aif_insights import reconcile
+
+    lines = reconcile.table(rows[-max(days, reconcile.NEED_DAYS):]).splitlines()
+    lines.append(reconcile.exit_test(rows)[1])
+    gaps = [r for r in rows[-days:] if r["missing"]]
+    for r in gaps:
+        lines.append(f"  missing on {r['day']}: {', '.join(r['missing'][:10])}"
+                     + (f" and {len(r['missing']) - 10} more" if len(r["missing"]) > 10 else ""))
+    return lines
+
+
+def cmd_reconcile(args) -> int:
+    from aif_insights import reconcile
+
+    try:
+        rows = reconcile.run(Path(args.out), args.days)
+    except (RuntimeError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    for line in _reconcile_lines(rows, args.days):
+        print(line)
     return 0
 
 
@@ -497,6 +534,10 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("--registry", default=str(DEFAULT_REGISTRY), help="the TOML file of shipped changes")
     ch.add_argument("--out", default=str(DEFAULT_OUT))
     ch.set_defaults(func=cmd_changes)
+    rc = sub.add_parser("reconcile", help="sessions Grafana saw against sessions archived (the A1 exit test)")
+    rc.add_argument("--out", default=str(DEFAULT_OUT))
+    rc.add_argument("--days", type=int, default=7, help="complete UTC days to measure (again)")
+    rc.set_defaults(func=cmd_reconcile)
     dl = sub.add_parser("daily", help="extract, review new sessions, the weekly report when due, the pages (the daily job)")
     dl.add_argument("--config")
     dl.add_argument("--out", default=str(DEFAULT_OUT))

@@ -79,7 +79,9 @@ ready, because the first upload starts as soon as setup finishes. It then:
   existing history in the background, which can take a while;
 - installs a daily job (06:30) that runs `aif-insights daily`: it rebuilds the
   session table, fetches new PRs and links them to sessions (as
-  `aif-insights github` does, with the `gh` login), reviews new or changed sessions (at most 40 a day, through
+  `aif-insights github` does, with the `gh` login), checks that every session
+  Grafana saw was archived (as `aif-insights reconcile` does; skipped without
+  Grafana credentials), reviews new or changed sessions (at most 40 a day, through
   Claude Code on your subscription), writes the weekly report when last week's
   is missing (so on Mondays, or the first run after), and rewrites the dashboard
   and review page. A failed step is logged and the pages are still rebuilt. Its log is
@@ -104,6 +106,30 @@ uploaded.
 
 On Linux or the VPS, put the keys in `AIF_R2_ACCESS_KEY_ID` and
 `AIF_R2_SECRET_ACCESS_KEY` and use `aif-insights schedule cron`.
+
+## Archive reconciliation (phase A1)
+
+`aif-insights reconcile [--days 7]` checks that every Claude Code session
+reached the archive. Claude Code's telemetry reaches Grafana Cloud with the
+session id on every event; for each complete UTC day, the ids Grafana saw are
+compared with the session table, and the share archived is printed with the
+missing ids. The A1 exit test passes after 7 consecutive days at 99% or more.
+
+- A session Grafana saw in the last two hours is still in progress (the
+  collector waits until a transcript is quiet) and is not counted as missing.
+- Results are kept in `derived/reconcile.json`, because Grafana Cloud keeps
+  logs for about two weeks. Each run measures the last days again, so a late
+  upload fills its gap.
+- The session review's own `claude -p` calls keep no transcript; they carry the
+  telemetry label `aif.purpose=review` and are left out.
+- Codex is not reconciled: its telemetry also names internal threads that never
+  get a transcript of their own.
+
+It needs a read-only Grafana service account token (Viewer). Put it and the
+stack URL in the Keychain, or in `AIF_GRAFANA_TOKEN` and `AIF_GRAFANA_URL`:
+
+    security add-generic-password -U -s aif-insights-grafana -a url -w https://<stack>.grafana.net
+    security add-generic-password -U -s aif-insights-grafana -a token -w <token>
 
 ## Sessions and KPIs (phase A2)
 
