@@ -53,7 +53,7 @@ come from scope estimates, not commitments.
 | **L1** | Lean | Retire | Old machinery removed from `main`; slim CLI | `main` holds only kept modules; CI green | **Done** (merged in #18) |
 | **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, no change since 2026-11-24:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer. Next: bot identity, dispatcher on the VPS, first 5 issues |
 | **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops; the reconciliation job (`aif-insights reconcile`, in the daily job since 2026-12-01) measures the exit test for Claude Code |
-| **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac, Codex PR links (from `gh pr create` output and the recorded git remote, 2026-12-01). Open: Grafana panels, VPS job |
+| **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac, Codex PR links (from `gh pr create` output and the recorded git remote, 2026-12-01), KPIs sent daily to Grafana Cloud with an importable dashboard (2026-12-01). Open: VPS job |
 | **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29), and the daily job files its findings as deduped issues (#42; first five filed 2026-11-29). Open: the weekly spot checks |
 | **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | **Started 2026-11-29:** the weekly report measures each shipped change's KPI before and after. No change shipped yet |
 
@@ -210,8 +210,10 @@ to one local HTML page. Deploy metrics are built: `aif-insights deploys`
 records Dokploy deployments hourly (Dokploy itself keeps only the last 11 per
 service), keeps the services built from session repositories, traces merged
 PRs to the deployment that shipped them, and estimates earlier weeks from
-merges. Still open: Grafana and Loki panels from the factory's own tables
-(Claude Code and Codex OTel already reach Grafana Cloud from one Mac), the VPS
+merges. Grafana panels (2026-12-01): `aif-insights grafana` sends the core
+KPIs over the last 7 days, as team totals, to Grafana Cloud every day, and
+writes a dashboard to import; per-session log lines to Loki were left out,
+since the archive and the local pages already hold them. Still open: the VPS
 job. Codex PR links were added on 2026-12-01: Codex writes no `pr-link`
 records, so the PR URL a successful `gh pr create` printed counts as one, and
 branch matching uses the git remote Codex records instead of the folder name

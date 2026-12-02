@@ -83,7 +83,8 @@ ready, because the first upload starts as soon as setup finishes. It then:
   Grafana saw was archived (as `aif-insights reconcile` does; skipped without
   Grafana credentials), reviews new or changed sessions (at most 40 a day, through
   Claude Code on your subscription), writes the weekly report when last week's
-  is missing (so on Mondays, or the first run after), and rewrites the dashboard
+  is missing (so on Mondays, or the first run after), sends the KPIs to Grafana
+  (as `aif-insights grafana` does; skipped without credentials), and rewrites the dashboard
   and review page. A failed step is logged and the pages are still rebuilt. Its log is
   `~/Library/Logs/aif-insights-daily.log`.
 
@@ -181,6 +182,27 @@ FROM read_parquet('~/.local/share/aif-insights/derived/sessions/*/*.parquet',
                   hive_partitioning = true)
 WHERE test_loops > 0 AND dt >= current_date - 14;
 ```
+
+## KPIs in Grafana (phase A2)
+
+`aif-insights grafana` sends the core KPIs over the last 7 complete UTC days to
+Grafana Cloud, and the daily job runs it after the weekly report (skipped
+without credentials). They go as two OpenTelemetry gauges, `aif_kpi` and its
+sample size `aif_kpi_samples`, labelled `kpi`, `agent`, `mode`, `repo` and
+`env` ("all" where not split). The formulas are those of the KPI queries.
+
+- Team totals only: no person, no session id, no transcript text.
+- Grafana's metric store takes only recent samples, so its panels start on the
+  first day it runs; the local dashboard keeps the full history.
+- `--dry-run` prints the values instead of sending them.
+- `--dashboard PATH` writes the dashboard (19 panels, with agent, mode,
+  repository and environment pickers) to import in Grafana: Dashboards, New,
+  Import.
+
+It sends through the same OTLP gateway and write-only token as Claude Code's
+telemetry. Put them in the Keychain (service `aif-insights-otlp`, accounts
+`endpoint` and `headers`, the values of `OTEL_EXPORTER_OTLP_ENDPOINT` and
+`OTEL_EXPORTER_OTLP_HEADERS`), or in `AIF_OTLP_ENDPOINT` and `AIF_OTLP_HEADERS`.
 
 ## Pull requests and the dashboard (phase A2b)
 

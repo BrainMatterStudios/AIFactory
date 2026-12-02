@@ -315,7 +315,8 @@ DAILY_REVIEW_LIMIT = 40
 
 def cmd_daily(args) -> int:
     """extract, then the PRs, then the archive reconciliation, then review, then
-    the dashboard and review page.
+    the weekly report when due, then the KPIs to Grafana, then the dashboard and
+    review page.
     A failed step is reported and the pages are still rebuilt from what there is.
     The PRs come after extract, whose session table they link to, and before the
     weekly report, whose PR KPIs and repositories they feed."""
@@ -389,6 +390,17 @@ def cmd_daily(args) -> int:
         except Exception as exc:
             print(f"filing weekly findings failed: {type(exc).__name__}: {exc}"[:400], flush=True)
             failed.append("issues")
+    from aif_insights import grafana
+
+    if grafana.credentials() is None:
+        print("grafana: skipped, no OTLP credentials", flush=True)
+    else:
+        try:
+            sent = grafana.push(out)
+            print(f"grafana: sent {sent['points']} values of {sent['kpis']} KPIs", flush=True)
+        except Exception as exc:
+            print(f"grafana failed: {type(exc).__name__}: {exc}"[:400], flush=True)
+            failed.append("grafana")
     try:
         print(f"dashboard written to {write(out, 12)}", flush=True)
         print(f"reviews written to {review.write_page(out)}", flush=True)
@@ -439,6 +451,26 @@ def cmd_reconcile(args) -> int:
         return 1
     for line in _reconcile_lines(rows, args.days):
         print(line)
+    return 0
+
+
+def cmd_grafana(args) -> int:
+    from aif_insights import grafana
+
+    if args.dashboard:
+        print(f"dashboard written to {grafana.write_dashboard(Path(args.dashboard))}: import it in Grafana "
+              "(Dashboards, New, Import)")
+        return 0
+    try:
+        if args.dry_run:
+            for line in grafana.lines(grafana.snapshot(Path(args.out))):
+                print(line)
+            return 0
+        result = grafana.push(Path(args.out))
+    except (RuntimeError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"sent {result['points']} values of {result['kpis']} KPIs to Grafana")
     return 0
 
 
@@ -538,6 +570,11 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--out", default=str(DEFAULT_OUT))
     rc.add_argument("--days", type=int, default=7, help="complete UTC days to measure (again)")
     rc.set_defaults(func=cmd_reconcile)
+    gf = sub.add_parser("grafana", help="send the last 7 days' KPIs to Grafana Cloud (team totals)")
+    gf.add_argument("--out", default=str(DEFAULT_OUT))
+    gf.add_argument("--dry-run", action="store_true", help="print the values instead of sending them")
+    gf.add_argument("--dashboard", metavar="PATH", help="write the Grafana dashboard JSON to PATH and stop")
+    gf.set_defaults(func=cmd_grafana)
     dl = sub.add_parser("daily", help="extract, review new sessions, the weekly report when due, the pages (the daily job)")
     dl.add_argument("--config")
     dl.add_argument("--out", default=str(DEFAULT_OUT))

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from aif_insights import changes, github, reconcile
+from aif_insights import changes, github, grafana, reconcile
 
 
 @pytest.fixture(autouse=True)
@@ -26,3 +26,10 @@ def _no_grafana(monkeypatch):
     """No test reads this machine's Grafana credentials or reaches Grafana:
     the daily job skips the reconciliation unless a test provides them."""
     monkeypatch.setattr(reconcile, "credentials", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_otlp(monkeypatch):
+    """No test sends metrics: the daily job skips the Grafana step unless a test
+    provides credentials."""
+    monkeypatch.setattr(grafana, "credentials", lambda *a, **k: None)
