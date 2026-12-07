@@ -13,6 +13,7 @@ queryable with DuckDB. Nothing is written back to the archive.
 """
 from __future__ import annotations
 
+import fnmatch
 import gzip
 import json
 import re
@@ -53,6 +54,7 @@ class BuildReport:
     superseded: int = 0
     downloaded: int = 0
     sessions: int = 0
+    excluded: int = 0
     failed: list[str] = field(default_factory=list)
     bad_lines: int = 0
     unknown_types: dict = field(default_factory=dict)
@@ -62,7 +64,8 @@ class BuildReport:
         out = [
             f"archive objects {self.objects}: {self.parts} current parts, "
             f"{self.superseded} older uploads skipped, {self.downloaded} downloaded",
-            f"sessions {self.sessions} written to {self.out}",
+            f"sessions {self.sessions} written to {self.out}"
+            + (f" ({self.excluded} left out by exclude_cwd)" if self.excluded else ""),
             f"unreadable lines {self.bad_lines}; unknown record types "
             + (json.dumps(self.unknown_types, sort_keys=True) if self.unknown_types else "none"),
         ]
@@ -123,8 +126,21 @@ def _fetch(store: ReadableStore, cache: Path, refs: list[PartRef], workers: int,
     return done - len(errors), errors
 
 
+def _cwd_excluded(cwd: str | None, patterns: tuple[str, ...]) -> bool:
+    """True if the session ran under an excluded folder. Unlike the collector,
+    a session with no known folder is kept: it is already in the archive, and
+    leaving it out would drop it from every KPI without a reason."""
+    if not cwd or not patterns:
+        return False
+    return any(fnmatch.fnmatch(cwd, p) or fnmatch.fnmatch(cwd.rstrip("/") + "/", p) for p in patterns)
+
+
 def build(store: ReadableStore, *, out: Path = DEFAULT_OUT, cache: Path = DEFAULT_CACHE,
-          workers: int = 16, progress: Callable[[str], None] | None = None) -> BuildReport:
+          workers: int = 16, progress: Callable[[str], None] | None = None,
+          exclude_cwd: tuple[str, ...] = ()) -> BuildReport:
+    """Build the session table from the archive. Sessions run under a folder in
+    `exclude_cwd` (the collector's setting) are left out, so a folder can be
+    kept out of the KPIs, reviews and reports even after it was uploaded."""
     import duckdb  # optional dependency: pip install 'aif-insights[analytics]'
 
     out, cache = out.expanduser(), cache.expanduser()
@@ -153,9 +169,14 @@ def build(store: ReadableStore, *, out: Path = DEFAULT_OUT, cache: Path = DEFAUL
     rows = []
     for session in fold(parsed):
         try:
-            rows.append(extract(session))
+            row = extract(session)
         except Exception as exc:
             report.failed.append(f"session {session.session_id}: {type(exc).__name__}: {exc}")
+            continue
+        if _cwd_excluded(row.get("cwd"), exclude_cwd):
+            report.excluded += 1
+            continue
+        rows.append(row)
     report.sessions = len(rows)
     report.bad_lines = sum(r["bad_lines"] for r in rows)
     report.unknown_types = summarize_unknowns(rows)

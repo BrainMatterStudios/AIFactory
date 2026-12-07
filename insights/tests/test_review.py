@@ -320,3 +320,23 @@ def test_the_long_session_check_says_it_compares_notes(world, monkeypatch):
     message = assess.format_consistency(review.consistency(out))
     assert "Opus judging from claude-sonnet-5-5's notes and from claude-opus-5-5's notes agrees" in message
     assert "and claude-opus-5-5 agree on" in assess.format_consistency(review.consistency(out, long_only=False))
+
+
+def test_stored_reviews_count_only_while_their_session_is_in_the_table(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    folder = review._folder(tmp_path, assess.DEFAULT_MODEL)
+    folder.mkdir(parents=True)
+    for sid in ("kept", "gone"):
+        (folder / f"codex-{sid}.json").write_text(json.dumps({"key": f"codex-{sid}", "agent": "codex",
+                                                              "session_id": sid}))
+    # No session table yet: every stored review counts.
+    assert {r["key"] for r in review.load(tmp_path)} == {"codex-kept", "codex-gone"}
+    # The table no longer holds "gone" (its folder was excluded): its review stays on disk but is not loaded.
+    table = tmp_path / "sessions" / "dt=2026-12-01"
+    table.mkdir(parents=True)
+    duckdb.sql("SELECT 'codex' AS agent, '00000000-0000-0000-0000-000000000001'::UUID AS session_id") \
+        .write_parquet(str(table / "data_0.parquet"))
+    (folder / "codex-00000000-0000-0000-0000-000000000001.json").write_text(json.dumps(
+        {"key": "codex-00000000-0000-0000-0000-000000000001"}))
+    assert [r["key"] for r in review.load(tmp_path)] == ["codex-00000000-0000-0000-0000-000000000001"]
+    assert (folder / "codex-gone.json").is_file()

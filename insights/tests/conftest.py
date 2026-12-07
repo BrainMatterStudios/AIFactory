@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from aif_insights import changes, github, grafana, reconcile
+from aif_insights import changes, deploys, github, grafana, reconcile
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +19,16 @@ def _no_github(monkeypatch):
     empty = {"repositories": 0, "prs": 0, "linked_prs": 0, "links": 0,
              "linked_by": {"pr-link": 0, "branch": 0}, "linked_sessions": 0, "failed": []}
     monkeypatch.setattr(github, "build", lambda out, cache, **kw: empty)
+
+
+@pytest.fixture(autouse=True)
+def _no_deploys(request, monkeypatch):
+    """The daily job's deploy step reads no real deployment history unless a
+    test replaces `deploys.build` itself. test_deploys tests the real one."""
+    if request.module.__name__.endswith("test_deploys"):
+        return
+    monkeypatch.setattr(deploys, "build", lambda out, history, **kw: {
+        "services": 0, "recorded": 0, "estimated": 0, "failed": 0, "shipped_prs": 0, "file_lists": True})
 
 
 @pytest.fixture(autouse=True)

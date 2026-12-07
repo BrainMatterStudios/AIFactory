@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -169,7 +170,8 @@ def test_no_struggle_category_or_kpi_outside_the_rubric():
 
 def _daily_world(tmp_path, monkeypatch):
     report = SimpleNamespace(failed=[], lines=lambda: ["sessions 3"])
-    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(open_store=lambda: "store"))
+    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
+        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
     monkeypatch.setattr(derive, "build", lambda store, **kw: report)
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: {"assessed": 0, "unchanged": 3, "failed": []})
     monkeypatch.setattr(dashboard, "write", lambda out, weeks: out / "d.html")
@@ -254,7 +256,8 @@ def test_a_failed_filing_is_retried_and_mismatched_findings_refused(tmp_path):
 def test_daily_files_the_findings_when_a_repo_is_set(tmp_path, monkeypatch, capsys):
     args = _daily_world(tmp_path, monkeypatch)
     monkeypatch.setattr(weekly, "due", lambda out: None)
-    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(open_store=lambda: "store",
+    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
+        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"),
                                                                      issues_repo="org/repo"))
     monkeypatch.setattr(derive, "build", lambda store, **kw: SimpleNamespace(failed=[], lines=lambda: []))
     monkeypatch.setattr(weekly, "file_issues", lambda out, repo: {

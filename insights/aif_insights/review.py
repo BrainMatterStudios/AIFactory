@@ -225,11 +225,31 @@ def review(out: Path = DEFAULT_OUT, cache: Path = DEFAULT_CACHE, *, model: str =
             "model": model, "rubric": assess.PROMPT_VERSION}
 
 
+def _table_keys(out: Path) -> set[str] | None:
+    """The `agent-session_id` keys in the session table, or None without one."""
+    table = out / "sessions"
+    if not any(table.glob("*/*.parquet")):
+        return None
+    import duckdb
+
+    rows = duckdb.connect().execute(
+        f"SELECT DISTINCT agent || '-' || session_id::VARCHAR "
+        f"FROM read_parquet('{table.as_posix()}/*/*.parquet', hive_partitioning = true)").fetchall()
+    return {r[0] for r in rows}
+
+
 def load(out: Path = DEFAULT_OUT, model: str = assess.DEFAULT_MODEL,
          rubric: str = assess.PROMPT_VERSION) -> list[dict]:
-    folder = _folder(out.expanduser(), model, rubric)
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))] \
-        if folder.is_dir() else []
+    """The stored reviews of sessions still in the session table. A review of a
+    session the table no longer holds (its folder was put in `exclude_cwd`
+    after it was reviewed) stays on disk but no longer counts anywhere."""
+    out = out.expanduser()
+    folder = _folder(out, model, rubric)
+    if not folder.is_dir():
+        return []
+    records = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
+    keys = _table_keys(out)
+    return records if keys is None else [r for r in records if r.get("key", "") in keys]
 
 
 def flat(record: dict) -> dict:

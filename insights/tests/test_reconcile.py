@@ -1,8 +1,11 @@
 """Phase A1: sessions Grafana saw against sessions archived. No real Grafana."""
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 from datetime import UTC, date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -56,7 +59,7 @@ def test_each_day_counts_archived_missing_and_in_progress(tmp_path):
     # already archived, so it counts as archived.
     assert (second["seen"], second["in_progress"], second["archived"], second["missing"], second["share"]) \
         == (3, 1, 2, [], 1.0)
-    assert all('aif_purpose != "review"' in e for e in grafana.exprs)
+    assert all('aif_purpose != "review"' in e and 'aif_purpose != "benchmark"' in e for e in grafana.exprs)
 
 
 def test_only_claude_code_sessions_count_as_archived(tmp_path):
@@ -127,7 +130,8 @@ def test_the_command_prints_the_table_and_the_exit_test(tmp_path, monkeypatch, c
 def test_the_daily_job_reconciles_after_the_prs_and_skips_without_credentials(tmp_path, monkeypatch, capsys):
     steps = []
     report = SimpleNamespace(failed=[], lines=lambda: [])
-    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(open_store=lambda: "store", issues_repo=None))
+    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
+        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"), issues_repo=None))
     monkeypatch.setattr(derive, "build", lambda store, **kw: steps.append("extract") or report)
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: steps.append("review")
                         or {"assessed": 0, "unchanged": 0, "failed": []})
@@ -147,3 +151,37 @@ def test_the_daily_job_reconciles_after_the_prs_and_skips_without_credentials(tm
     monkeypatch.setattr(reconcile, "run", lambda out: (_ for _ in ()).throw(RuntimeError("Grafana answered 401")))
     assert cli.cmd_daily(args) == 1
     assert "with failures: reconcile" in capsys.readouterr().out
+
+
+class _Opener:
+    """Answers 503 `busy` times, then the result."""
+
+    def __init__(self, busy: int, code: int = 503) -> None:
+        self.busy, self.code, self.calls = busy, code, 0
+
+    def __call__(self, req, timeout):
+        self.calls += 1
+        if self.calls <= self.busy:
+            raise urllib.error.HTTPError(req.full_url, self.code, "x", {}, io.BytesIO(b'{"code":"Loading"}'))
+        return io.BytesIO(b'{"ok": 1}')
+
+
+def test_the_query_waits_while_a_sleeping_stack_wakes_up():
+    waits = []
+    opener = _Opener(busy=2)
+    post = reconcile.poster("https://g", "t", tries=4, wait_s=5, sleep=waits.append, opener=opener)
+    assert post("/api/ds/query", {}) == {"ok": 1}
+    assert (opener.calls, waits) == (3, [5, 5])
+
+
+def test_the_query_gives_up_after_its_tries_and_on_other_errors():
+    waits = []
+    post = reconcile.poster("https://g", "t", tries=3, wait_s=5, sleep=waits.append, opener=_Opener(busy=9))
+    with pytest.raises(RuntimeError, match="Grafana answered 503"):
+        post("/q", {})
+    assert waits == [5, 5]
+    opener = _Opener(busy=1, code=401)
+    post = reconcile.poster("https://g", "t", sleep=waits.append, opener=opener)
+    with pytest.raises(RuntimeError, match="Grafana answered 401"):
+        post("/q", {})
+    assert opener.calls == 1

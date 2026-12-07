@@ -5,6 +5,7 @@ import io
 import json
 import urllib.error
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -143,7 +144,8 @@ def test_the_command_prints_a_dry_run_and_writes_the_dashboard(tmp_path, monkeyp
 def test_the_daily_job_sends_the_kpis_after_the_weekly_report(tmp_path, monkeypatch, capsys):
     steps = []
     report = SimpleNamespace(failed=[], lines=lambda: [])
-    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(open_store=lambda: "store", issues_repo=None))
+    monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
+        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"), issues_repo=None))
     monkeypatch.setattr(derive, "build", lambda store, **kw: report)
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: {"assessed": 0, "unchanged": 0, "failed": []})
     monkeypatch.setattr(weekly, "due", lambda out: steps.append("weekly") and None)

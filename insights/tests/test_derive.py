@@ -254,8 +254,9 @@ def test_build_writes_a_queryable_table_and_kpis(tmp_path):
     assert {(r[1], r[3]) for r in table} == {("claude-code", 1), ("codex", 1)}
 
 
-def test_cli_extract_and_kpis(tmp_path, capsys):
+def test_cli_extract_and_kpis(tmp_path, capsys, monkeypatch):
     pytest.importorskip("duckdb")
+    monkeypatch.setenv("AIF_INSIGHTS_CONFIG", str(tmp_path / "no-config.toml"))
     store = _archive(tmp_path)
     out, cache = tmp_path / "derived", tmp_path / "cache"
     assert main(["extract", "--local", str(store.root), "--out", str(out),
@@ -481,3 +482,17 @@ def test_command_events_replace_only_the_commands_they_describe():
     [session] = fold([("h", part)])
     row = extract(session)
     assert (row["test_runs"], row["test_failures"]) == (2, 1)
+
+
+def test_build_leaves_out_sessions_run_under_an_excluded_folder(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    store = _archive(tmp_path)
+    out, cache = tmp_path / "derived", tmp_path / "cache"
+    report = build(store, out=out, cache=cache, workers=2, exclude_cwd=("*/.worktrees/*",))
+    assert (report.sessions, report.excluded) == (1, 1)
+    assert "(1 left out by exclude_cwd)" in report.lines()[1]
+    rows = duckdb.sql(f"SELECT agent FROM read_parquet('{out}/sessions/*/*.parquet', hive_partitioning=true)")
+    assert rows.fetchall() == [("codex",)]
+    # A pattern naming the folder itself, and no pattern at all, behave as the collector's.
+    assert build(store, out=out, cache=cache, workers=2, exclude_cwd=("*/feat-x/*",)).excluded == 1
+    assert build(store, out=out, cache=cache, workers=2).excluded == 0

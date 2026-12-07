@@ -15,7 +15,9 @@ the archive). The share archived is the A1 exit test: 7 consecutive days at
   `derived/reconcile.json`. The last `days` days are measured again on every
   run, so a session uploaded late fills its gap; older days stay as recorded.
 - The session review runs `claude -p` without keeping a transcript. Its calls
-  carry the telemetry label `aif.purpose=review` and are left out. Calls made
+  carry the telemetry label `aif.purpose=review` and are left out. So are
+  calls labelled `aif.purpose=benchmark`: replays run in a folder that
+  `exclude_cwd` keeps out of the session table. Calls made
   before the label existed (the first review run, 2026-11-27) show as missing.
 - Codex is not reconciled: its telemetry also names internal threads that never
   get a transcript of their own, so its ids cannot be compared one to one.
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -45,9 +48,13 @@ NEED_DAYS = 7
 ACTIVE_WINDOW = timedelta(hours=2)
 RESULTS = "reconcile.json"
 #: Every Claude Code session id Grafana saw in the window ending at the query time.
-#: The session review's own calls carry `aif.purpose=review` and keep no transcript: left out.
+#: The session review's own calls (`aif.purpose=review`, no transcript) and benchmark
+#: replays (`aif.purpose=benchmark`, kept out of the session table) are left out.
 SESSIONS_QUERY = ('sum by (session_id) (count_over_time({service_name="claude-code"} '
-                  '| session_id != "" | aif_purpose != "review" [%ds]))')
+                  '| session_id != "" | aif_purpose != "review" | aif_purpose != "benchmark" [%ds]))')
+#: A free Grafana Cloud stack sleeps when idle and answers 503 while it wakes.
+WAKE_TRIES = 6
+WAKE_WAIT_S = 30
 
 Post = Callable[[str, dict], dict]
 
@@ -59,18 +66,24 @@ def credentials(env=os.environ, read=keychain.read) -> tuple[str, str] | None:
     return (url.rstrip("/"), token) if url and token else None
 
 
-def poster(url: str, token: str) -> Post:
+def poster(url: str, token: str, *, tries: int = WAKE_TRIES, wait_s: float = WAKE_WAIT_S,
+           sleep: Callable[[float], None] = time.sleep, opener=urllib.request.urlopen) -> Post:
     def post(path: str, body: dict) -> dict:
         req = urllib.request.Request(url + path, data=json.dumps(body).encode("utf-8"), method="POST",
                                      headers={"Authorization": f"Bearer {token}",
                                               "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                return json.load(resp)
-        except urllib.error.HTTPError as exc:
-            # The body names the problem (a bad query, a series limit); the token is not in it.
-            raise RuntimeError(f"Grafana answered {exc.code}: {exc.read()[:300].decode('utf-8', 'replace')}") \
-                from None
+        for attempt in range(1, tries + 1):
+            try:
+                with opener(req, timeout=120) as resp:
+                    return json.load(resp)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 503 and attempt < tries:
+                    sleep(wait_s)  # the stack is waking up
+                    continue
+                # The body names the problem (a bad query, a series limit); the token is not in it.
+                raise RuntimeError(f"Grafana answered {exc.code}: "
+                                   f"{exc.read()[:300].decode('utf-8', 'replace')}") from None
+        raise AssertionError("unreachable")
     return post
 
 

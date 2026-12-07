@@ -92,9 +92,16 @@ def cmd_schedule(args) -> int:
 def cmd_extract(args) -> int:
     from aif_insights.derive import build
 
-    store = LocalStore(args.local) if args.local else load(args.config).open_store()
+    try:
+        cfg = load(args.config)
+    except FileNotFoundError:
+        if not args.local:
+            raise
+        cfg = None  # a local archive needs no config; nothing is excluded
+    store = LocalStore(args.local) if args.local else cfg.open_store()
     report = build(store, out=Path(args.out), cache=Path(args.cache), workers=args.workers,
-                   progress=lambda m: print(m, flush=True))
+                   progress=lambda m: print(m, flush=True),
+                   exclude_cwd=cfg.exclude_cwd if cfg else ())
     for line in report.lines():
         print(line)
     return 1 if report.failed else 0
@@ -328,7 +335,9 @@ def cmd_daily(args) -> int:
     stamp = lambda: datetime.now().astimezone().isoformat(timespec="seconds")  # noqa: E731
     print(f"== daily run {stamp()}", flush=True)
     try:
-        report = build(load(args.config).open_store(), out=out, cache=cache, workers=args.workers)
+        cfg = load(args.config)
+        report = build(cfg.open_store(), out=out, cache=cache, workers=args.workers,
+                       exclude_cwd=cfg.exclude_cwd)
         for line in report.lines():
             print(line, flush=True)
         if report.failed:
@@ -345,6 +354,17 @@ def cmd_daily(args) -> int:
     except Exception as exc:
         print(f"github failed: {type(exc).__name__}: {exc}"[:400], flush=True)
         failed.append("github")
+    try:
+        # The hourly collector records the deployments; this joins them to the
+        # PRs just fetched, so the deploy KPIs don't age out of their window.
+        from aif_insights import deploys
+
+        dep = deploys.build(out, load(args.config).state_path / "deploys.json")
+        print(f"deploys: {dep['recorded']} recorded, {dep['estimated']} estimated, "
+              f"{dep['failed']} failed changes", flush=True)
+    except Exception as exc:
+        print(f"deploys failed: {type(exc).__name__}: {exc}"[:400], flush=True)
+        failed.append("deploys")
     from aif_insights import reconcile
 
     if reconcile.credentials() is None:
