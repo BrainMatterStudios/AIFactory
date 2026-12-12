@@ -20,6 +20,7 @@ import fnmatch
 import gzip
 import hashlib
 import json
+import re
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -184,14 +185,52 @@ def _say(progress: Callable[[str], None] | None, message: str) -> None:
         progress(message)
 
 
+def _entry(st, last_message: float | None, **fields) -> dict:
+    entry = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, **fields}
+    if last_message is not None:
+        entry["last_message"] = last_message
+    return entry
+
+
+_TIMESTAMP = re.compile(rb'"timestamp":\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
+
+
+def last_message_time(path: Path, chunks: tuple[int, ...] = (64 << 10, 1 << 20)) -> float | None:
+    """Epoch seconds of the last timestamped record, read from the end of the file.
+
+    Both Claude Code and Codex stamp every message record with `timestamp`
+    (UTC). None when no stamp is found in the last megabyte.
+    """
+    size = path.stat().st_size
+    with path.open("rb") as fh:
+        for chunk in chunks:
+            fh.seek(max(0, size - chunk))
+            found = _TIMESTAMP.findall(fh.read())
+            if found:
+                stamp = datetime.strptime(found[-1].decode(), "%Y-%m-%dT%H:%M:%S")
+                return stamp.replace(tzinfo=UTC).timestamp()
+            if chunk >= size:
+                break
+    return None
+
+
 def _collect_one(cfg: Config, store: Store, manifest: Manifest, file: TranscriptFile,
                  now: float, report: CollectReport) -> None:
     st = file.path.stat()
-    if now - st.st_mtime < cfg.quiet_minutes * 60:
-        report.active += 1
-        return
     path_key = str(file.path)
     entry = manifest.entries.get(path_key)
+    quiet_s = cfg.quiet_minutes * 60
+    last_message = None
+    if now - st.st_mtime < quiet_s:
+        # A recent change is not proof of work: an open desktop session keeps
+        # touching its file long after its last message. Go by that message.
+        last_message = last_message_time(file.path)
+        if last_message is None or now - last_message < quiet_s:
+            report.active += 1
+            return
+        if entry and entry.get("last_message") == last_message:
+            report.unchanged += 1      # archived up to this message already
+            return
     if entry and entry.get("size") == st.st_size and entry.get("mtime_ns") == st.st_mtime_ns:
         report.unchanged += 1
         return
@@ -200,8 +239,7 @@ def _collect_one(cfg: Config, store: Store, manifest: Manifest, file: Transcript
     lines = _split_lines(text)
     # Checked on the original text: redaction could rewrite a directory name.
     if cfg.exclude_cwd and _excluded(_cwds_with_parent(file, lines), cfg.exclude_cwd):
-        manifest.entries[path_key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                                      "excluded": True}
+        manifest.entries[path_key] = _entry(st, last_message, excluded=True)
         report.excluded += 1
         return
 
@@ -212,7 +250,7 @@ def _collect_one(cfg: Config, store: Store, manifest: Manifest, file: Transcript
     payload = redacted.encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()[:16]
     if entry and entry.get("digest") == digest:
-        entry.update(size=st.st_size, mtime_ns=st.st_mtime_ns)
+        entry.update(_entry(st, last_message))
         report.unchanged += 1
         return
 
@@ -235,8 +273,7 @@ def _collect_one(cfg: Config, store: Store, manifest: Manifest, file: Transcript
     }
     store.put(index_key, json.dumps(index, indent=1, sort_keys=True).encode("utf-8"),
               content_type="application/json")
-    manifest.entries[path_key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns,
-                                  "digest": digest, "raw_key": raw_key}
+    manifest.entries[path_key] = _entry(st, last_message, digest=digest, raw_key=raw_key)
     report.uploaded += 1
     report.keys.append(raw_key)
     report.redactions.update(stats.counts)

@@ -8,12 +8,13 @@ import os
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from aif_insights.cli import main
-from aif_insights.collect import collect
+from aif_insights.collect import collect, last_message_time
 from aif_insights.config import Config, from_dict
 from aif_insights.redact import RedactionStats, redact_line, redact_text
 from aif_insights.sources import CLAUDE, CODEX, TranscriptFile, discover
@@ -293,10 +294,51 @@ def test_second_run_skips_unchanged_and_growth_creates_a_new_object(tmp_path, ho
     assert len(list((tmp_path / "archive" / "raw" / "claude-code").rglob("session.*.jsonl.gz"))) == 2
 
 
+def _epoch(stamp: str) -> float:
+    return datetime.fromisoformat(stamp).replace(tzinfo=UTC).timestamp()
+
+
 def test_active_files_wait_for_the_quiet_period(tmp_path, homes):
+    # Every file was just written and its last message is under two hours old.
+    cfg = _cfg(tmp_path, homes, quiet_minutes=120)
+    report = collect(cfg, LocalStore(cfg.local_dir), now=_epoch("2026-11-20T10:05:00"))
+    assert report.active == 3 and report.uploaded == 0
+
+
+def test_a_touched_file_with_an_old_last_message_is_archived_once(tmp_path, homes):
+    # An open desktop session keeps touching its file without writing to it.
+    cfg = _cfg(tmp_path, homes, quiet_minutes=30)
+    store = LocalStore(cfg.local_dir)
+    first = collect(cfg, store, now=time.time())
+    assert first.active == 0 and first.uploaded == 3
+
+    session = homes[0] / "-work-app" / "s1.jsonl"
+    with session.open("a") as fh:                      # a stampless status record
+        fh.write(json.dumps({"type": "session-owner", "owner": "desktop"}) + "\n")
+    again = collect(cfg, store, now=time.time())
+    assert again.uploaded == 0 and again.unchanged == 3
+
+    with session.open("a") as fh:                      # a real new message
+        fh.write(json.dumps({"type": "user", "timestamp": "2026-11-20T11:00:00Z",
+                             "message": {"role": "user", "content": "one more"}}) + "\n")
+    assert collect(cfg, store, now=time.time()).uploaded == 1
+
+
+def test_a_recent_file_without_any_timestamp_waits(tmp_path, homes):
+    session = homes[0] / "-work-app" / "s1.jsonl"
+    session.write_text(json.dumps({"type": "summary", "summary": "no stamps"}) + "\n")
     cfg = _cfg(tmp_path, homes, quiet_minutes=30)
     report = collect(cfg, LocalStore(cfg.local_dir), now=time.time())
-    assert report.active == 3 and report.uploaded == 0
+    assert report.active == 1 and report.uploaded == 2
+
+
+def test_last_message_time_reads_past_a_large_final_record(tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps({"type": "user", "timestamp": "2026-11-20T10:00:00.123Z"}) + "\n"
+                    + json.dumps({"type": "result", "blob": "x" * 200_000}) + "\n")
+    assert last_message_time(path) == _epoch("2026-11-20T10:00:00")
+    path.write_text(json.dumps({"type": "summary"}) + "\n")
+    assert last_message_time(path) is None
 
 
 def test_excluded_working_directories_are_never_uploaded(tmp_path, homes):
