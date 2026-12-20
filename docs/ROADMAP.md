@@ -50,11 +50,11 @@ come from scope estimates, not commitments.
 
 | Phase | Track | Theme | Primary result | Exit criterion | Target |
 |---|---|---|---|---|---|
-| **0** | — | Start | Retention raised, telemetry on, history backed up, `v0.3-archive` branch created | Both machines exporting OTel to Grafana Cloud | **Mostly done:** open items are listed below |
+| **0** | — | Start | Telemetry on, `v0.3-archive` branch created | OTel exported to Grafana Cloud | **Mostly done:** open items are listed below |
 | **L1** | Lean | Retire | Old machinery removed from `main`; slim CLI | `main` holds only kept modules; CI green | **Done** (merged in #18) |
 | **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, the next focus:** `factory dispatch` built, Codex app chosen as reviewer; no real issue has gone through it yet. Next: bot identity, first real issue run by hand, then the dispatcher on the VPS and the rest of the first 5 issues |
-| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops; the reconciliation job (`aif-insights reconcile`, in the daily job since 2026-12-01) measures the exit test for Claude Code. The test is not passed yet: a resumed session gets a new runtime id, so it is wrongly counted as missing. Next: match those ids, and warn when a machine stops uploading |
-| **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac, Codex PR links (from `gh pr create` output and the recorded git remote, 2026-12-01), KPIs sent daily to Grafana Cloud with an importable dashboard (2026-12-01). Open: VPS job |
+| **A1** | Analytics | Collect | Redacted sessions from both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector built and running; the reconciliation job (`aif-insights reconcile`, in the daily job since 2026-12-01) measures the exit test for Claude Code. The test is not passed yet: a resumed session gets a new runtime id, so it is wrongly counted as missing. Next: match those ids, and warn when a machine stops uploading |
+| **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job, Codex PR links (from `gh pr create` output and the recorded git remote, 2026-12-01), KPIs sent daily to Grafana Cloud with an importable dashboard (2026-12-01). Open: VPS job |
 | **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29), and the daily job files its findings as deduped issues (#42; first five filed 2026-11-29). Open: the weekly spot checks |
 | **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | **In progress:** 2 of 3 changes shipped and measured. One made no clear difference and one looks worse, so it needs a decision: fix it or revert it |
 
@@ -62,13 +62,8 @@ Every session from day one is collected, including those run through the
 lean factory. The first weeks of data are therefore the lean factory's own
 baseline. No separate comparison against the old factory is planned.
 
-## Phase 0: stop the bleeding (this week)
+## Phase 0: start
 
-- [ ] **Raise transcript retention now** on both machines: `cleanupPeriodDays`
-      (the default deletes sessions after 30 days). Then copy
-      `~/.claude/projects` and `~/.codex/sessions` to the bucket or an
-      encrypted disk as-is. These are the history that the first analytics
-      runs work from.
 - [ ] Enable Claude Code OTel to Grafana Cloud through **Enterprise managed
       settings**, not a repo `.claude/settings.json`, where the variables are
       ignored. Turn on metrics and logs, set
@@ -76,10 +71,7 @@ baseline. No separate comparison against the old factory is planned.
 - [ ] Enable Codex OTel export (verify the `[otel]` config against OpenAI's
       docs first).
 - [ ] Create an Enterprise Analytics API key (primary owner) and request
-      Compliance API access, so A1 can compare it with laptop sync.
-- [ ] Agree the privacy rules: redaction before storage, a client-repository
-      exclusion list, mutual read access, and KPIs that are not a personal
-      leaderboard.
+      Compliance API access, so A1 can compare it with the collector.
 - [x] Create the `v0.3-archive` branch at `main` (`71a64ac`), done
       2026-11-21. It is the only copy of the 0.x machinery after L1, and an
       active ruleset protects it.
@@ -160,8 +152,8 @@ useful for a human-driven PR.
 
 **Status (2026-11-24):** decided: Cloudflare R2, with machine sync as the
 primary source and the Compliance API as a backfill and weekly completeness
-check. The collector (`insights/`, `aif-insights collect`) runs hourly on both
-laptops and uploads to R2. Redaction was hardened twice (encoded secrets with
+check. The collector (`insights/`, `aif-insights collect`) runs on a
+schedule and uploads to R2. Redaction was hardened twice (encoded secrets with
 slashes, and blobs with plain stretches). The Codex parser was checked against real files, which Codex stores compressed (`.jsonl.zst`); collecting them merged
 in #23. Remaining: the VPS install and the Compliance API backfill.
 
@@ -369,14 +361,14 @@ lean design fails to handle.
 
 ## Open decisions
 
-1. ~~Compliance API or laptop sync for Claude Code.~~ Decided 2026-11-21:
+1. ~~Compliance API or machine sync for Claude Code.~~ Decided 2026-11-21:
    machine sync is primary; the Compliance API backfills older history and
    checks completeness weekly.
 2. ~~Bucket provider.~~ Decided 2026-11-21: Cloudflare R2.
 3. **Which vendor implements and which reviews?** Start with Claude Code
    implementing and Codex reviewing. Revisit after 4 weeks of A2 data on
    rework and first-pass CI.
-4. ~~Whether to keep the repository public.~~ Private from 2026-11-28; to be
-   published from a clean copy once the owner approves it (2026-12-20).
+4. ~~Whether to keep the repository public.~~ Public again from 2026-12-20,
+   from a clean copy.
    Transcripts and derived data stay off GitHub either way, and the
    public-content check runs on every change.
