@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import UTC, datetime
+
+import pytest
 
 from aif_insights import keychain
 from aif_insights.setup import DAILY_LABEL, LABEL, daily_path, daily_plist, run_setup
@@ -165,3 +168,32 @@ def test_the_daily_job_runs_with_claude_on_its_path(tmp_path):
     text = daily_plist("/x/aif-insights", tmp_path / "d.log", path)
     assert f"<string>{path}</string>" in text and "<key>Minute</key><integer>30</integer>" in text
     assert "RunAtLoad" not in text  # loading the job must not start a review run
+
+
+def test_rerun_keeps_the_issues_repository_and_moved_repositories(tmp_path):
+    from aif_insights.config import load
+
+    system = FakeSystem()
+    _setup(tmp_path, system, _answers("dev", "acct", "bucket"), secrets=("K", "S"))
+    config = tmp_path / ".config" / "aif-insights" / "config.toml"
+    with config.open("a") as fh:
+        fh.write('\n[issues]\nrepo = "acme/findings"\n\n[[moved_repos]]\nrepo = "acme/widgets"\n'
+                 'to = "acme/widgets-old"\nbefore = 2026-11-23T12:00:00Z\n')
+    before = load(config)
+    rc, out = _setup(tmp_path, system, _answers())
+    assert rc == 0, out
+    after = load(config)
+    assert after.issues_repo == "acme/findings" and len(after.moved_repos) == 1
+    assert after.moved_repos == before.moved_repos
+
+
+@pytest.mark.parametrize("move", [
+    {"repo": "widgets", "to": "acme/widgets-old", "before": datetime(2026, 11, 23, tzinfo=UTC)},
+    {"repo": "acme/widgets", "to": "acme/widgets-old", "before": "2026-11-23"},
+    {"repo": "acme/widgets", "to": "acme/widgets-old", "before": datetime(2026, 11, 23)},
+])
+def test_an_unclear_moved_repository_is_refused(move):
+    from aif_insights.config import from_dict
+
+    with pytest.raises(ValueError, match="moved_repos"):
+        from_dict({"user": "dev", "moved_repos": [move]})

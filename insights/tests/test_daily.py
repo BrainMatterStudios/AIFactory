@@ -14,7 +14,7 @@ def _args(tmp_path):
 def test_daily_runs_every_step_and_reports_a_failed_one(tmp_path, monkeypatch, capsys):
     steps = []
     monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
-        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
+        moved_repos=(), open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
 
     def build(store, **kw):
         steps.append("extract")
@@ -44,7 +44,7 @@ def test_daily_runs_every_step_and_reports_a_failed_one(tmp_path, monkeypatch, c
 def test_daily_succeeds_when_every_step_does(tmp_path, monkeypatch):
     report = SimpleNamespace(failed=[], lines=lambda: ["sessions 3"])
     monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
-        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
+        moved_repos=(), open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
     monkeypatch.setattr(derive, "build", lambda store, **kw: report)
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: {"assessed": 0, "unchanged": 3, "failed": []})
     monkeypatch.setattr(dashboard, "write", lambda out, weeks: out / "d.html")
@@ -58,7 +58,7 @@ def test_daily_fetches_the_prs_after_extract_and_before_the_weekly_report(tmp_pa
     steps = []
     report = SimpleNamespace(failed=[], lines=lambda: [])
     monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
-        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
+        moved_repos=(), open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused")))
     monkeypatch.setattr(derive, "build", lambda store, **kw: steps.append("extract") or report)
 
     def prs(out, cache, **kw):
@@ -84,7 +84,7 @@ def test_daily_excludes_folders_and_rebuilds_the_deploys_after_the_prs(tmp_path,
     steps, seen = [], {}
     report = SimpleNamespace(failed=[], lines=lambda: [])
     monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
-        open_store=lambda: "store", exclude_cwd=("*/aif-bench/*",), state_path=tmp_path / "state"))
+        moved_repos=(), open_store=lambda: "store", exclude_cwd=("*/aif-bench/*",), state_path=tmp_path / "state"))
     monkeypatch.setattr(derive, "build", lambda store, **kw: seen.update(kw) or steps.append("extract") or report)
     monkeypatch.setattr(github, "build", lambda out, cache, **kw: steps.append("github") or {
         "repositories": 0, "prs": 0, "linked_prs": 0, "links": 0, "linked_by": {"pr-link": 0, "branch": 0},
