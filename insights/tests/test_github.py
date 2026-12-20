@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from datetime import UTC, datetime
 
 import pytest
 
@@ -10,6 +11,7 @@ from aif_insights.cli import main
 from aif_insights.derive import build as extract_build
 from aif_insights.derive import pr_kpis
 from aif_insights.github import (
+    apply_moves,
     build,
     docs_only,
     fetch_repo,
@@ -135,6 +137,33 @@ def test_a_recorded_remote_matches_the_repository_whatever_the_folder():
     ], prs, {"acme/old-widgets": "acme/widgets"})
     assert {(e["session_id"], e["repo"], e["number"], e["how"]) for e in edges} == {
         ("a", "acme/widgets", 7, "branch"), ("c", "acme/widgets", 7, "branch")}
+
+
+def test_a_reused_repository_name_keeps_old_sessions_on_the_renamed_repository():
+    """acme/widgets became acme/widgets-old at noon; a new acme/widgets, whose
+    PR numbers start again, took the name."""
+    move = {"repo": "acme/widgets", "to": "acme/widgets-old",
+            "before": datetime(2026, 11, 23, 12, tzinfo=UTC)}
+    prs = [pr_row("acme/widgets-old", _pr(7)),
+           pr_row("acme/widgets", _pr(7, created="2026-11-23T13:00:00Z"))]
+    late = "2026-11-23T14:00:00+00:00"
+    sessions = [
+        _session("link-before", links=["Acme/Widgets#7@2026-11-23T11:59:00Z"]),
+        _session("link-after", links=["acme/widgets#7@2026-11-23T12:00:00Z"]),  # began before the move
+        _session("remote-before", project="work", repo="acme/widgets"),
+        _session("remote-after", project="work", repo="acme/widgets", first=late),
+        _session("folder-before"),
+        _session("other", project="work", repo="acme/other"),
+    ]
+    undated = _session("undated-link", links=["acme/widgets#7"])
+    undated["pr_links"][0]["ts"] = None  # dated by the session's start
+    edges = link(apply_moves([*sessions, undated], [move]), prs, {})
+    assert {e["session_id"]: e["repo"] for e in edges} == {
+        "link-before": "acme/widgets-old", "link-after": "acme/widgets",
+        "remote-before": "acme/widgets-old", "remote-after": "acme/widgets",
+        "folder-before": "acme/widgets-old", "undated-link": "acme/widgets-old"}
+    assert sessions[0]["pr_links"][0]["pr"] == "Acme/Widgets#7"  # the input is left alone
+    assert apply_moves(sessions, []) == sessions
 
 
 def test_a_session_linked_to_two_prs_gives_each_half():

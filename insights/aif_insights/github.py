@@ -254,6 +254,40 @@ def pr_row(repo: str, node: dict) -> dict:
     }
 
 
+def apply_moves(sessions: Iterable[dict], moves: Iterable[dict]) -> list[dict]:
+    """Point what sessions recorded before a repository moved at its new name.
+
+    GitHub answers for an old name only until a new repository takes it; from
+    then on `owner/name#1` could mean either. `moves` (config `[[moved_repos]]`)
+    says when the name changed hands. A PR link is dated by its own time, or
+    by the session's start when it has none."""
+    sessions = list(sessions)
+    for move in moves:  # in the order listed
+        old, before = move["repo"].lower(), move["before"]
+        folder = old.split("/")[1]
+
+        def earlier(ts, before=before) -> bool:
+            at = _t(ts)
+            return at is not None and at < before
+
+        moved = []
+        for session in sessions:
+            s = dict(session)
+            started = s.get("first_ts")
+            s["pr_links"] = [
+                {**e, "pr": f"{move['to']}#{e['pr'].rpartition('#')[2]}"}
+                if e["pr"].rpartition("#")[0].lower() == old and earlier(e.get("ts") or started) else e
+                for e in s.get("pr_links") or []]
+            # Without a recorded remote the folder's name stands in for the repository.
+            named = (s.get("repo") or "").lower() == old or (
+                not s.get("repo") and (s.get("project") or "").lower() == folder)
+            if named and earlier(started):
+                s["repo"] = move["to"]
+            moved.append(s)
+        sessions = moved
+    return sessions
+
+
 def link(sessions: Iterable[dict], prs: list[dict], aliases: dict[str, str]) -> list[dict]:
     """Session <-> PR edges. `aliases` maps a lower-cased repository name as
     sessions recorded it to its current name (renames)."""
@@ -301,9 +335,10 @@ def link(sessions: Iterable[dict], prs: list[dict], aliases: dict[str, str]) -> 
 # --- build -----------------------------------------------------------------
 
 def build(out: Path, cache: Path, post: Post | None = None, extra_repos: Iterable[str] = (),
-          progress: Callable[[str], None] | None = None) -> dict:
+          progress: Callable[[str], None] | None = None, moves: Iterable[dict] = ()) -> dict:
     """Fetch PRs for every repository the session table links to (plus
-    `extra_repos`), then write derived/prs.parquet and derived/links.parquet."""
+    `extra_repos`), then write derived/prs.parquet and derived/links.parquet.
+    `moves` are the config's `[[moved_repos]]`."""
     import duckdb
 
     out, cache = out.expanduser(), cache.expanduser()
@@ -322,6 +357,7 @@ def build(out: Path, cache: Path, post: Post | None = None, extra_repos: Iterabl
     sessions = [{**s, "session_id": str(s["session_id"]),
                  "first_ts": s["first_ts"] if isinstance(s["first_ts"], str)
                  else (s["first_ts"].isoformat() if s["first_ts"] else None)} for s in sessions]
+    sessions = apply_moves(sessions, moves)
     wanted = {e["pr"].rpartition("#")[0] for s in sessions for e in (s["pr_links"] or [])}
     wanted.update(s["repo"] for s in sessions if s["repo"] and s["tool_calls"])
     wanted.update(extra_repos)
