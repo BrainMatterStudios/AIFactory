@@ -86,6 +86,13 @@ class MemorySource:
             **{**i.__dict__, "labels": tuple({*i.labels, *labels})}
         )
 
+    def remove_labels(self, issue_id: str, labels) -> None:
+        i = self._issues[issue_id]
+        drop = set(labels)
+        self._issues[issue_id] = Issue(
+            **{**i.__dict__, "labels": tuple(x for x in i.labels if x not in drop)}
+        )
+
     def comment(self, issue_id: str, body: str) -> None:
         self._comments.append((issue_id, body))
 

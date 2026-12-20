@@ -59,3 +59,33 @@ def test_known_label_gets_a_color():
     gh.create_issue(IssueDraft(title="t", body="b", labels=("priority:p0",)))
     create = next(c for c in gh.calls if c[:2] == ["label", "create"])
     assert "--color" in create and "b60205" in create
+
+
+class FakeGithubWithIssue(FakeGithub):
+    def __init__(self, issue_labels=()):
+        super().__init__()
+        self.issue_labels = list(issue_labels)
+
+    def _run(self, args, *, check=True):
+        if args[:2] == ["issue", "view"]:
+            self.calls.append(list(args))
+            return json.dumps({"number": 5, "title": "t", "body": "", "url": "u",
+                               "labels": [{"name": n} for n in self.issue_labels]})
+        return super()._run(args, check=check)
+
+    def edits(self):
+        return [c for c in self.calls if c[:2] == ["issue", "edit"]]
+
+
+def test_remove_labels_removes_only_what_the_issue_carries():
+    gh = FakeGithubWithIssue(["plan-pending", "plan-approved"])
+    gh.remove_labels("5", ["plan-pending", "never-there"])
+    (edit,) = gh.edits()
+    assert edit.count("--remove-label") == 1
+    assert edit[edit.index("--remove-label") + 1] == "plan-pending"
+
+
+def test_removing_a_label_not_on_the_issue_is_a_no_op():
+    gh = FakeGithubWithIssue(["ready"])
+    gh.remove_labels("5", ["plan-pending"])
+    assert gh.edits() == []

@@ -200,7 +200,8 @@ worktree on a fresh `factory/issue-<id>-…` branch from your dev branch. The
 2. **Size it** with `classify_tier`. A feature without an approved plan runs in
    plan-or-build mode: if it is T2, the agent writes a plan and changes no
    code. Dispatch posts the plan on the issue and labels it `plan-pending`.
-   Add `plan-approved` and the next dispatch builds against that plan.
+   Add `plan-approved` and the next dispatch builds against that plan; once
+   its pull request opens, dispatch removes `plan-pending`.
 3. **Plan, implement and test in the same session**, failing test first, and
    commit. The agent never pushes.
 

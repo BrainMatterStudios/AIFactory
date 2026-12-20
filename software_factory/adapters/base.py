@@ -156,6 +156,15 @@ class SourceAdapter(Protocol):
 
     def add_labels(self, issue_id: str, labels: Iterable[str]) -> None: ...
 
+    def remove_labels(self, issue_id: str, labels: Iterable[str]) -> None:
+        """Remove labels from an issue. A label the issue does not carry is not
+        an error — removing it is a no-op.
+
+        Optional for adapters written before this method existed: callers look
+        it up with `getattr` and carry on without it (the dispatcher records a
+        note instead of failing).
+        """
+
     def comment(self, issue_id: str, body: str) -> None: ...
 
     def open_pr(self, draft: PRDraft) -> PullRequest:

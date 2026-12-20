@@ -24,8 +24,12 @@ mind:
   container or VM with least-privilege credentials.
 - **Plan approval is a label, not a signature.** Anyone who can label issues
   can approve a plan. Restrict who can add `plan-approved` if that matters.
-- **Labels accumulate.** The dispatcher adds `pr-open`, `plan-pending` and
-  `blocked` but never removes them. Remove `blocked` by hand to retry an issue.
+- **Labels accumulate, except `plan-pending`.** When the dispatcher opens a
+  pull request it adds `pr-open` and removes `plan-pending`. It never removes
+  `blocked` (remove it by hand to retry an issue) or `plan-approved` (the
+  record of the approval). A custom source adapter without `remove_labels`
+  still works: the pull request opens, `plan-pending` stays, and the result
+  carries a note saying so.
 
 ---
 
