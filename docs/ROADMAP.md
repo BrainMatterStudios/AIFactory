@@ -1,9 +1,10 @@
 # AIFactory roadmap
 
-**Last updated:** 2026-11-29
+**Last updated:** 2026-12-20
 **Supersedes:** the 2026-10-23 roadmap (0.3.1 → 0.8.0), which remains in git
 history. The analysis behind this revision is in
-[REVIEW-2026-11.md](REVIEW-2026-11.md).
+[REVIEW-2026-11.md](REVIEW-2026-11.md). Pull request numbers on this page refer to
+the project's earlier internal repository.
 
 ## Direction
 
@@ -49,13 +50,13 @@ come from scope estimates, not commitments.
 
 | Phase | Track | Theme | Primary result | Exit criterion | Target |
 |---|---|---|---|---|---|
-| **0** | — | Start | Retention raised, telemetry on, history backed up, `v0.3-archive` branch created | Both machines exporting OTel to Grafana Cloud | **This week** |
+| **0** | — | Start | Retention raised, telemetry on, history backed up, `v0.3-archive` branch created | Both machines exporting OTel to Grafana Cloud | **Mostly done:** open items are listed below |
 | **L1** | Lean | Retire | Old machinery removed from `main`; slim CLI | `main` holds only kept modules; CI green | **Done** (merged in #18) |
-| **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, no change since 2026-11-24:** `factory dispatch` built, `develop` protected, Codex app chosen as reviewer. Next: bot identity, dispatcher on the VPS, first 5 issues |
-| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops; the reconciliation job (`aif-insights reconcile`, in the daily job since 2026-12-01) measures the exit test for Claude Code |
+| **L2** | Lean | Lean factory v1 | One-session-per-issue dispatcher, platform gates, cross-vendor review, human merge | First 5 real issues through it end to end | **In progress, the next focus:** `factory dispatch` built, Codex app chosen as reviewer; no real issue has gone through it yet. Next: bot identity, first real issue run by hand, then the dispatcher on the VPS and the rest of the first 5 issues |
+| **A1** | Analytics | Collect | Redacted transcripts from both machines and both agents land in the bucket every night | 7 consecutive days with ≥99% of sessions archived (reconciled against OTel `session.count`) | **In progress:** collector running hourly on both laptops; the reconciliation job (`aif-insights reconcile`, in the daily job since 2026-12-01) measures the exit test for Claude Code. The test is not passed yet: a resumed session gets a new runtime id, so it is wrongly counted as missing. Next: match those ids, and warn when a machine stops uploading |
 | **A2** | Analytics | Extract and join | Deterministic signals, Parquet/DuckDB store, session↔PR↔CI↔deploy joins, KPI dashboard | Dashboard shows the core KPIs; 10 spot-checked joins correct | **Mostly done:** session table, PR links (10 of 10 checked), deploy KPIs, wait KPI, local dashboard, daily job on one Mac, Codex PR links (from `gh pr create` output and the recorded git remote, 2026-12-01), KPIs sent daily to Grafana Cloud with an importable dashboard (2026-12-01). Open: VPS job |
 | **A3** | Analytics | Diagnose | Rubric pass on every session, weekly synthesis report and deduped issues | Sonnet and Opus agree at or above the consistency baseline; first weekly report filed | **Built:** every session reviewed with reasoning, long sessions judged by Opus, the weekly report with proposals and findings (first: 2026-W47, written 2026-11-29), and the daily job files its findings as deduped issues (#42; first five filed 2026-11-29). Open: the weekly spot checks |
-| **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | **Started 2026-11-29:** the weekly report measures each shipped change's KPI before and after. No change shipped yet |
+| **L3** | Both | Closed loop | Weekly proposals become config PRs, with each change's KPI effect tracked | 3 changes shipped with measured before/after | **In progress:** 2 of 3 changes shipped and measured. One made no clear difference and one looks worse, so it needs a decision: fix it or revert it |
 
 Every session from day one is collected, including those run through the
 lean factory. The first weeks of data are therefore the lean factory's own
@@ -340,9 +341,13 @@ section show the KPI over the 4 weeks before it shipped and since, with the
 counts behind each number, and a verdict: better, worse, about the same, or
 too early (under a week, or fewer than 5 PRs or sessions). PR KPIs count that
 repository's PRs; session and review KPIs count the sessions linked to it. The
-report now names the repositories a costly session's PRs went to. No change has
-shipped yet. That repository's first-pass CI is the first candidate's
-baseline; the figures stay in the local report.
+report now names the repositories a costly session's PRs went to. The
+figures stay in the local report.
+
+**Update (2026-12-20):** two changes have shipped and been measured. A local CI
+run before pushing made no clear difference to first-pass CI. A merge guard
+looks worse on lead time, so it is due a fix or a revert. Findings are filed as
+issues in a private repository, because they can name other projects.
 
 - Each accepted weekly proposal becomes a small config PR: CLAUDE.md,
   AGENTS.md, a skill, a hook, a settings change, or a dispatcher tweak.
@@ -371,6 +376,7 @@ lean design fails to handle.
 3. **Which vendor implements and which reviews?** Start with Claude Code
    implementing and Codex reviewing. Revisit after 4 weeks of A2 data on
    rework and first-pass CI.
-4. ~~Whether to keep the repository public.~~ Decided 2026-11-28: private.
+4. ~~Whether to keep the repository public.~~ Private from 2026-11-28; to be
+   published from a clean copy once the owner approves it (2026-12-20).
    Transcripts and derived data stay off GitHub either way, and the
-   public-content check still runs, so publishing again later stays possible.
+   public-content check runs on every change.
