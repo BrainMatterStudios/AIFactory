@@ -138,6 +138,13 @@ def _toml_config(user: str, account_id: str, bucket: str, quiet: float,
         if isinstance(panel, dict):
             text += "\n[[dokploy]]\n" + "".join(
                 f"{_toml_key(k)} = {_toml_value(v)}\n" for k, v in panel.items())
+    issues = (previous.get("issues") or {}).get("repo")
+    if isinstance(issues, str):
+        text += f"\n[issues]\nrepo = {json.dumps(issues)}\n"
+    for move in previous.get("moved_repos") or []:
+        if isinstance(move, dict):
+            text += "\n[[moved_repos]]\n" + "".join(
+                f"{_toml_key(k)} = {_toml_value(v)}\n" for k, v in move.items())
     return text
 
 
@@ -153,6 +160,8 @@ def _toml_value(value) -> str:
         return repr(value)
     if isinstance(value, str):
         return json.dumps(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
     if isinstance(value, dict):

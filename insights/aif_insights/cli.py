@@ -110,8 +110,12 @@ def cmd_extract(args) -> int:
 def cmd_github(args) -> int:
     from aif_insights.github import build
 
+    try:
+        moves = load(args.config).moved_repos
+    except FileNotFoundError:
+        moves = ()  # no config: no repository has moved
     report = build(Path(args.out), Path(args.cache), extra_repos=args.repo or (),
-                   progress=lambda m: print(m, flush=True))
+                   progress=lambda m: print(m, flush=True), moves=moves)
     for line in _github_lines(report):
         print(line)
     return 1 if report["failed"] else 0
@@ -346,7 +350,8 @@ def cmd_daily(args) -> int:
         print(f"extract failed: {type(exc).__name__}: {exc}", flush=True)
         failed.append("extract")
     try:
-        prs = github.build(out, cache, progress=lambda m: print(m, flush=True))
+        prs = github.build(out, cache, progress=lambda m: print(m, flush=True),
+                           moves=load(args.config).moved_repos)
         for line in _github_lines(prs):
             print(line, flush=True)
         if prs["failed"]:
@@ -546,6 +551,7 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("--workers", type=int, default=16)
     ex.set_defaults(func=cmd_extract)
     gh = sub.add_parser("github", help="fetch PRs and link them to sessions")
+    gh.add_argument("--config")
     gh.add_argument("--out", default=str(DEFAULT_OUT))
     gh.add_argument("--cache", default=str(DEFAULT_CACHE))
     gh.add_argument("--repo", action="append", help="also fetch this repository (repeatable)")

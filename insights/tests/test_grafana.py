@@ -145,7 +145,7 @@ def test_the_daily_job_sends_the_kpis_after_the_weekly_report(tmp_path, monkeypa
     steps = []
     report = SimpleNamespace(failed=[], lines=lambda: [])
     monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
-        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"), issues_repo=None))
+        moved_repos=(), open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"), issues_repo=None))
     monkeypatch.setattr(derive, "build", lambda store, **kw: report)
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: {"assessed": 0, "unchanged": 0, "failed": []})
     monkeypatch.setattr(weekly, "due", lambda out: steps.append("weekly") and None)

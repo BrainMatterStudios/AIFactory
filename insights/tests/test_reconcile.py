@@ -131,7 +131,7 @@ def test_the_daily_job_reconciles_after_the_prs_and_skips_without_credentials(tm
     steps = []
     report = SimpleNamespace(failed=[], lines=lambda: [])
     monkeypatch.setattr(cli, "load", lambda config: SimpleNamespace(
-        open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"), issues_repo=None))
+        moved_repos=(), open_store=lambda: "store", exclude_cwd=(), state_path=Path("unused"), issues_repo=None))
     monkeypatch.setattr(derive, "build", lambda store, **kw: steps.append("extract") or report)
     monkeypatch.setattr(review, "review", lambda out, cache, **kw: steps.append("review")
                         or {"assessed": 0, "unchanged": 0, "failed": []})

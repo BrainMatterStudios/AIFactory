@@ -18,6 +18,13 @@ R2 credentials are read from the environment by the R2 store.
 
     [local]
     dir = "~/agent-transcripts"
+
+    # A repository renamed to `to`, whose old name a new repository then took.
+    # Sessions before `before` belong to the renamed one.
+    [[moved_repos]]
+    repo = "owner/name"
+    to = "owner/name-old"
+    before = 2026-01-31T12:00:00Z
 """
 from __future__ import annotations
 
@@ -26,6 +33,7 @@ import re
 import socket
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from aif_insights.store import LocalStore, R2Store, Store
@@ -58,6 +66,8 @@ class Config:
     dokploy: tuple[dict, ...] = ()
     #: `[issues] repo`: where the daily job files the weekly findings (unset: it files none).
     issues_repo: str | None = None
+    #: `[[moved_repos]]`: renamed repositories whose old name is in use again.
+    moved_repos: tuple[dict, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "user", slug(self.user))
@@ -68,6 +78,13 @@ class Config:
             not (self.r2_account_id or self.r2_endpoint) or not self.r2_bucket
         ):
             raise ValueError("store = 'r2' needs [r2] account_id (or endpoint) and bucket")
+        for move in self.moved_repos:
+            before = move.get("before")
+            if not all(isinstance(move.get(k), str) and move[k].count("/") == 1 for k in ("repo", "to")):
+                raise ValueError("[[moved_repos]] needs `repo` and `to`, each as owner/name")
+            if not isinstance(before, datetime) or before.tzinfo is None:
+                raise ValueError("[[moved_repos]] `before` must be a time with a zone, "
+                                 "such as 2026-01-31T12:00:00Z, without quotes")
 
     def open_store(self) -> Store:
         if self.store == "r2":
@@ -109,6 +126,7 @@ def from_dict(data: dict) -> Config:
         "extra_claude_roots": tuple(data.get("extra_claude_roots") or ()),
         "dokploy": tuple(data.get("dokploy") or ()),
         "issues_repo": (data.get("issues") or {}).get("repo"),
+        "moved_repos": tuple(data.get("moved_repos") or ()),
     }
     if "machine" in data:
         values["machine"] = data["machine"]

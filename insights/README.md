@@ -236,6 +236,18 @@ top of `aif_insights/github.py`. Known limits:
 - a squashed or force-pushed PR has lost its first pushed commit, so its
   first-pass CI reads the earliest commit that remains.
 
+A renamed repository needs nothing: GitHub answers for the old name. If a new
+repository then takes the old name, its PR numbers start again, so say when the
+name changed hands, and rename the cached
+`~/.cache/aif-insights/github/owner/name.json` to the new name once:
+
+```toml
+[[moved_repos]]
+repo = "owner/name"
+to = "owner/name-old"
+before = 2026-01-31T12:00:00Z    # sessions and PR links before this belong to `to`
+```
+
 ## Deployments (Dokploy)
 
 `aif-insights deploys` reads deployments from one or more Dokploy panels,
