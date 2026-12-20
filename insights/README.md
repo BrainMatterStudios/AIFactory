@@ -477,6 +477,9 @@ so `factory` is on the job's PATH):
 repo = "OWNER/REPO"    # all findings go here, whatever repository the sessions worked in
 ```
 
+Use a private repository: the findings carry session ids, time lost and
+proposal titles, which can name your other repositories.
+
 After a new report it runs `factory observe --apply` once, and records success
 in `derived/weekly/<week>.filed`; a failed filing is logged and retried the next
 day. Without `[issues]` nothing is filed. By hand:
