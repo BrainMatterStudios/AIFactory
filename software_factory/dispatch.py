@@ -466,6 +466,7 @@ def _dispatch_locked(
         result.pr_url = pr.url
         source.comment(issue.id, f"factory dispatch opened {pr.url}")
         source.add_labels(issue.id, [cfg.dispatch.pr_open_label])
+        _clear_plan_pending(source, issue, cfg, result)
         result.outcome = Outcome.PR_OPENED
         return result
     except DispatchError as exc:
@@ -476,6 +477,30 @@ def _dispatch_locked(
     finally:
         result.duration_s = round(time.monotonic() - started, 1)
         remove_worktree(repo, worktree)
+
+
+def _clear_plan_pending(source, issue: Issue, cfg: FactoryConfig,
+                        result: DispatchResult) -> None:
+    """The plan has been built, so it no longer waits for approval.
+
+    `blocked` (a person removes it to ask for a retry) and `plan-approved` (the
+    record of the approval) are left alone. The PR is already open, so failing
+    to remove the label is a note, not a failure.
+    """
+    label = cfg.dispatch.plan_pending_label
+    remove = getattr(source, "remove_labels", None)
+    if not callable(remove):
+        if label not in issue.labels:
+            return  # nothing to remove, so nothing to report
+        result.notes.append(
+            f"the source adapter cannot remove labels; remove `{label}` from "
+            f"#{issue.id} by hand"
+        )
+        return
+    try:
+        remove(issue.id, [label])
+    except Exception as exc:  # the PR is open; do not turn success into a block
+        result.notes.append(f"could not remove `{label}` from #{issue.id}: {exc}")
 
 
 def _block(source, issue: Issue, cfg: FactoryConfig, reason: str) -> None:

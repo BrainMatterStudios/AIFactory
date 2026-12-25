@@ -273,3 +273,88 @@ def test_cli_dispatch_dry_run_on_an_empty_board(repo, tmp_path, capsys):
     rc = main(["--config", str(manifest), "dispatch", "--repo", str(repo), "--dry-run"])
     assert rc == 0
     assert "nothing_ready" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- #
+# plan-pending is cleared once the PR opens (issue #4)
+# --------------------------------------------------------------------------- #
+def test_plan_pending_is_removed_once_the_pr_opens(repo):
+    source = _board(_bug("11", ("type:bug", "ready", "plan-pending", "plan-approved")))
+    result = dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(fix_and_commit))
+    assert result.outcome is Outcome.PR_OPENED, result.reason
+    labels = source.get_issue("11").labels
+    assert "plan-pending" not in labels
+    assert "pr-open" in labels
+    assert "plan-approved" in labels, "the record of the approval stays"
+    assert not result.notes
+
+
+def test_issue_that_never_had_plan_pending_is_fine(repo):
+    source = _board(_bug("12"))
+    result = dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(fix_and_commit))
+    assert result.outcome is Outcome.PR_OPENED, result.reason
+    assert set(source.get_issue("12").labels) == {"type:bug", "ready", "pr-open"}
+    assert not result.notes
+
+
+def test_blocked_and_plan_approved_are_left_alone(repo):
+    source = _board(_bug("13", ("type:bug", "ready", "plan-pending", "plan-approved")))
+    calls = []
+    real_remove = source.remove_labels
+
+    def spy(issue_id, labels):
+        labels = list(labels)
+        calls.append(labels)
+        real_remove(issue_id, labels)
+
+    source.remove_labels = spy
+    dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(fix_and_commit))
+    assert calls == [["plan-pending"]]
+
+    # A blocked dispatch removes nothing: `blocked` stays until a person acts.
+    source = _board(_bug("14", ("type:bug", "ready", "plan-pending", "plan-approved")))
+    result = dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(None))
+    assert result.outcome is Outcome.BLOCKED
+    labels = source.get_issue("14").labels
+    assert {"blocked", "plan-pending", "plan-approved"} <= set(labels)
+
+
+class LegacySource(MemorySource):
+    """A custom adapter written before `remove_labels` existed."""
+
+    def __getattribute__(self, name):
+        if name == "remove_labels":
+            raise AttributeError(name)
+        return super().__getattribute__(name)
+
+
+def test_adapter_without_remove_labels_still_opens_the_pr(repo):
+    source = LegacySource()
+    source.seed(_bug("15", ("type:bug", "ready", "plan-pending", "plan-approved")))
+    assert not hasattr(source, "remove_labels")
+    result = dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(fix_and_commit))
+    assert result.outcome is Outcome.PR_OPENED, result.reason
+    assert result.exit_code == 0
+    assert "pr-open" in source.get_issue("15").labels
+    assert any("plan-pending" in n and "cannot remove" in n for n in result.notes)
+
+
+def test_legacy_adapter_without_plan_pending_adds_no_note(repo):
+    source = LegacySource()
+    source.seed(_bug("16"))
+    result = dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(fix_and_commit))
+    assert result.outcome is Outcome.PR_OPENED, result.reason
+    assert not result.notes
+
+
+def test_failed_label_removal_is_a_note_not_a_block(repo):
+    source = _board(_bug("17", ("type:bug", "ready", "plan-pending", "plan-approved")))
+
+    def boom(issue_id, labels):
+        raise RuntimeError("rate limited")
+
+    source.remove_labels = boom
+    result = dispatch(_cfg(), repo=repo, source=source, runner=ScriptedAgent(fix_and_commit))
+    assert result.outcome is Outcome.PR_OPENED
+    assert "blocked" not in source.get_issue("17").labels
+    assert any("rate limited" in n for n in result.notes)
