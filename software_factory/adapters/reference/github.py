@@ -221,6 +221,18 @@ class GithubSource:
             args += ["--add-label", label]
         self._run(args)
 
+    def remove_labels(self, issue_id: str, labels: Iterable[str]) -> None:
+        # `gh issue edit --remove-label` fails on a label that does not exist in
+        # the repository, so only remove what the issue actually carries.
+        present = set(self.get_issue(issue_id).labels)
+        drop = [label for label in dict.fromkeys(labels) if label in present]
+        if not drop:
+            return
+        args = ["issue", "edit", issue_id, "--repo", self.repo]
+        for label in drop:
+            args += ["--remove-label", label]
+        self._run(args)
+
     def comment(self, issue_id: str, body: str) -> None:
         self._run(["issue", "comment", issue_id, "--repo", self.repo, "--body", body])
 
